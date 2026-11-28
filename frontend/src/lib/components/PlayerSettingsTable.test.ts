@@ -20,8 +20,9 @@ const base: PlayerSettings = {
   peg_scenario_stride: null, peg_opp_model: null, peg_nested: null, peg_nested_cand_caps: null,
   peg_nested_max_depth: null, peg_nested_strides: null
 };
-// They differ in a key row (Sorted By) and in one only "All settings" lists (Word Info Table).
-const other: PlayerSettings = { ...base, role: 'player 2', id: 'p2', name: 'static-score', sort_strategy: 'score', use_wit: true };
+// They differ in a key row (Sorted By) and in one only "All settings" lists (Rack Info Table),
+// and in the retired use_wit, which is not a setting any more and is never listed.
+const other: PlayerSettings = { ...base, role: 'player 2', id: 'p2', name: 'static-score', sort_strategy: 'score', use_rit: true, use_wit: true };
 
 /** The `data-setting` ids of the rows listed, in order; null when no table is rendered. */
 function rows(html: string): string[] | null {
@@ -32,7 +33,7 @@ function rows(html: string): string[] | null {
 describe('F-SET-2 the player settings table lists differences, key rows or every setting', () => {
   it('lists only what two players differ in, key or not, as ordinary rows', () => {
     const html = render({ players: [base, other], mode: 'differences' });
-    expect(rows(html)).toEqual(['sort_strategy', 'use_wit']);
+    expect(rows(html)).toEqual(['sort_strategy', 'use_rit']);
     // No group header, no tint, no fold: listed alone, the rows are the table.
     expect(html).not.toContain('Differences (');
     expect(html).not.toContain('bg-warning');
@@ -44,24 +45,30 @@ describe('F-SET-2 the player settings table lists differences, key rows or every
 
   it('lists every setting, the differing ones among them in order, when all are asked for', () => {
     const listed = rows(render({ players: [base, other], mode: 'all' }))!;
-    expect(listed).toEqual(expect.arrayContaining(['lexicon', 'sort_strategy', 'use_wit', 'movegen_margin', 'use_wordmap']));
+    expect(listed).toEqual(expect.arrayContaining(['lexicon', 'sort_strategy', 'use_rit', 'movegen_margin', 'use_wordmap']));
     expect(listed[0]).toBe('lexicon');
+    // Retired: stored, with no effect, and not shown.
+    expect(listed).not.toContain('use_wit');
   });
 
   it('marks the settings two players differ in among those they share, and says so to a screen reader', () => {
     const html = render({ players: [base, other], mode: 'all' });
     const marked = [...html.matchAll(/data-setting="([^"]+)"[^>]*data-differs="true"/g)].map((m) => m[1]);
-    expect(marked).toEqual(['sort_strategy', 'use_wit']);
+    expect(marked).toEqual(['sort_strategy', 'use_rit']);
     expect(html.match(/\(the players differ\)/g)).toHaveLength(2);
     // A setting the job never reads is never a difference, however it differs.
     const unused = render({ players: [base, other], mode: 'all', unused: new Set(['sort_strategy']) });
-    expect([...unused.matchAll(/data-setting="([^"]+)"[^>]*data-differs="true"/g)].map((m) => m[1])).toEqual(['use_wit']);
+    expect([...unused.matchAll(/data-setting="([^"]+)"[^>]*data-differs="true"/g)].map((m) => m[1])).toEqual(['use_rit']);
   });
 
   it('says two players alike are identical rather than show an empty table', () => {
     const html = render({ players: [base, { ...base, role: 'player 2' }], mode: 'differences' });
     expect(rows(html)).toBeNull();
     expect(html).toContain('settings are identical');
+    // The retired use_wit is no difference: two players apart in it alone are alike.
+    const retired = render({ players: [base, { ...base, role: 'player 2', use_wit: true }], mode: 'differences' });
+    expect(rows(retired)).toBeNull();
+    expect(retired).toContain('settings are identical');
   });
 
   it('lists one player\'s key rows, with no colour', () => {

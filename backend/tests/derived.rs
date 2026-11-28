@@ -1,4 +1,4 @@
-//! Derived files (wordmaps, rack info tables and word info tables) and the pinned-row invariant,
+//! Derived files (wordmaps and rack info tables; the word info table is retired) and the pinned-row invariant,
 //! driven through `birdtest::derived` and `birdtest::scheduler` directly: what
 //! a job queues, how the build queue hands out rows, what a build that cannot
 //! start leaves behind, and what a claim states. Nothing here runs MAGPIE: the
@@ -611,13 +611,13 @@ async fn a_leave_job_queues_its_wordmap_and_never_a_table() {
     assert_eq!(roles, ["wmp"]);
 }
 
-/// I-DERIVED-11: a player asking for a word info table queues one, named for its
-/// lexicon and built from the `.kwg` alone -- no wordmap, no leaves -- and its
-/// job is not dispatched until it is built. Then a claim pins its hash and
-/// tells only that player to load it. A leave job's player may ask for one
-/// too: the table is the lexicon's, which no generation changes.
+/// I-DERIVED-11: the word info table is retired. A player with `use_wit`
+/// stored needs no file for it: nothing is queued, nothing gates dispatch, a
+/// claim pins none and tells both players `use_wit: false`. A row left from
+/// when the server built one is inert -- never taken to build, never in the
+/// way of a job. A leave job's player likewise needs its wordmap only.
 #[tokio::test]
-async fn a_word_info_table_is_the_lexicons_and_waits_like_the_others() {
+async fn a_stored_use_wit_needs_no_word_info_table_and_is_assigned_false() {
     let db = TestDb::new().await;
     let state = db.state().await;
     let admin = db.user("root", true).await;
@@ -625,6 +625,37 @@ async fn a_word_info_table_is_the_lexicons_and_waits_like_the_others() {
     let layout = db.input_data("layout", "standard15").await;
     let kwg = db.input_data("kwg", "NWL23").await;
     let klv = db.input_data("klv", "NWL23").await;
+
+    // Rows from before the table was retired, in every state a build can be
+    // left in, under the builder the pinned MAGPIE still names. The built one
+    // is for this very lexicon and distribution: what a claim used to pin.
+    for (name, row_state, attempts) in [
+        ("NWL23", "built", 1),
+        ("NWL23_queued", "pending", 0),
+        ("NWL23_gone", "failed", 3),
+        ("NWL23_dead", "building", 1),
+    ] {
+        sqlx::query(
+            "INSERT INTO derived_data (role, name, builder, kwg_id, letterdist_id, state, attempts,
+                                       leased_until, sha256, bytes, build_target, built_at)
+             VALUES ('wit', $1, 'wit-1', $2, $3, $4::text, $5,
+                     CASE WHEN $4::text = 'building' THEN now() - interval '1 hour' END,
+                     CASE WHEN $4::text = 'built' THEN repeat('c', 64) END,
+                     CASE WHEN $4::text = 'built' THEN 1 END,
+                     CASE WHEN $4::text = 'built' THEN 'nehalem' END,
+                     CASE WHEN $4::text = 'built' THEN now() END)",
+        )
+        .bind(name)
+        .bind(kwg)
+        .bind(ld)
+        .bind(row_state)
+        .bind(attempts)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    }
+    let old_rows = derived_rows(&db).await;
+    assert_eq!(old_rows.len(), 4);
 
     let with_wit = player(&db, kwg, klv, false, false).await;
     sqlx::query("UPDATE player_configs SET use_wit = true WHERE id = $1")
@@ -634,41 +665,33 @@ async fn a_word_info_table_is_the_lexicons_and_waits_like_the_others() {
         .unwrap();
     let without = player(&db, kwg, klv, false, false).await;
     let job = games_job_on(&db, ld, layout, with_wit, without).await;
-    assert_eq!(request_for(&db, job).await, 1, "the table, and no wordmap with it");
-    assert_eq!(
-        derived_rows(&db).await,
-        vec![("wit".into(), "NWL23".into(), "wit-1".into(), kwg, None, ld, "pending".into())]
-    );
+
+    let mut conn = db.pool.acquire().await.unwrap();
+    let needs = birdtest::derived::needs_for_job(&mut conn, job).await.unwrap();
+    assert_eq!(needs, vec![], "a stored use_wit asks for no file");
+    drop(conn);
+    assert_eq!(request_for(&db, job).await, 0, "nothing is queued for it");
+    assert_eq!(derived_rows(&db).await, old_rows, "and the old rows are as they were");
 
     let mut conn = db.pool.acquire().await.unwrap();
     let status = birdtest::derived::status_for_job(&mut conn, job, &test_builders()).await.unwrap();
     drop(conn);
-    assert_eq!(status.pending, ["wit NWL23"]);
-    assert!(!status.dispatchable());
+    assert!(status.ready.is_empty() && status.pending.is_empty() && status.failed.is_empty());
+    assert_eq!(status.unrequested, 0);
+    assert!(status.dispatchable(), "the old pending and failed rows gate nothing");
 
-    let sha = "c".repeat(64);
-    sqlx::query(
-        "UPDATE derived_data SET state = 'built', sha256 = $1, bytes = 1, build_target = 'nehalem',
-                built_at = now()
-         WHERE role = 'wit'",
-    )
-    .bind(&sha)
-    .execute(&db.pool)
-    .await
-    .unwrap();
+    // No builder takes a word info table's row, in any state.
+    assert!(!build_next(&state).await, "a retired role is never built");
+    assert_eq!(derived_rows(&db).await, old_rows);
+
     let claim = claim_from(&db, &state, Uuid::nil()).await;
     assert_eq!(claim.job_id, job);
-    let stated: Vec<(String, String, String, String)> = claim
-        .derived_data
-        .iter()
-        .map(|d| (d.role.clone(), d.name.clone(), d.sha256.clone(), d.builder.clone()))
-        .collect();
-    assert_eq!(stated, vec![("wit".into(), "NWL23".into(), sha, "wit-1".into())]);
+    assert!(claim.derived_data.is_empty(), "no table is pinned: {:?}", claim.derived_data);
     let request = serde_json::to_value(&claim.request).unwrap();
-    assert_eq!(request["player1"]["use_wit"], json!(true), "{request}");
+    assert_eq!(request["player1"]["use_wit"], json!(false), "{request}");
     assert_eq!(request["player2"]["use_wit"], json!(false), "{request}");
 
-    // A leave job's player: its wordmap and its table, never a rack info table.
+    // A leave job's player: its wordmap, and nothing for a stored use_wit.
     let leave = db.bare_job("leave_generation", admin).await;
     let leave_player = db.leave_player(kwg, true, admin).await;
     sqlx::query("UPDATE player_configs SET use_wit = true WHERE id = $1")
@@ -692,5 +715,5 @@ async fn a_word_info_table_is_the_lexicons_and_waits_like_the_others() {
         .into_iter()
         .map(|n| n.role)
         .collect();
-    assert_eq!(roles, ["wit", "wmp"]);
+    assert_eq!(roles, ["wmp"]);
 }

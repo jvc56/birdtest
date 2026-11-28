@@ -196,9 +196,10 @@ pub struct PlayerConfig {
     pub movegens_per_move: Option<i64>,
     pub use_wordmap: bool,
     pub use_rit: bool,
-    /// Whether the player loads the word info table for its lexicon: a
-    /// per-substring letter mask move generation prunes with. The server
-    /// builds it and pins its hash, as for the other two derived files.
+    /// Retired, with no effect. It asked for MAGPIE's word info table, which
+    /// MAGPIE is dropping (no speedup, the same moves): no table is built or
+    /// pinned for it, and every assignment says `use_wit: false`. Still
+    /// stored as given and returned by the read APIs.
     pub use_wit: bool,
     pub min_play_iterations: Option<i32>,
     pub threshold: Option<String>,

@@ -29,6 +29,7 @@ export interface PlayerSettings {
   movegens_per_move: number | null;
   use_wordmap: boolean;
   use_rit: boolean;
+  /** Retired (MAGPIE dropped the word info table): stored, with no effect, and not shown. */
   use_wit: boolean;
   min_play_iterations: number | null;
   threshold: string | null;
@@ -325,8 +326,9 @@ const PLAYER_ROWS: PlayerRowSpec[] = [
   { id: 'peg_nested_max_depth', label: 'Nested Depth', value: field('peg_nested_max_depth') },
   { id: 'peg_nested_strides', label: 'Nested Strides', value: (p) => list(p.peg_nested_strides) },
   { id: 'use_wordmap', label: 'Wordmap', value: field('use_wordmap') },
-  { id: 'use_rit', label: 'Rack Info Table', value: field('use_rit') },
-  { id: 'use_wit', label: 'Word Info Table', value: field('use_wit') }
+  // No `use_wit` row: the word info table is retired and the setting has no
+  // effect, so two players that differ only in it do not differ.
+  { id: 'use_rit', label: 'Rack Info Table', value: field('use_rit') }
 ];
 
 /** A player setting: one value per player, and whether the players differ in it. */

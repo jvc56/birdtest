@@ -75,7 +75,7 @@ within minutes -- there are only eight racks -- and stay listed as completed.
   (distribution `english_ab`, lexicon `CSW21_ab`, eight possible racks). See
   [A-3](#a-3-import-data) and
   [A-12](#a-12-a-leave-generation-job-start-to-finish).
-- **Wordmaps, rack info tables and word info tables** are built by dev.py itself, within about
+- **Wordmaps and rack info tables** are built by dev.py itself, within about
   fifteen seconds of a job needing one; on the real site a scheduled task does
   it hourly, and `scripts/build-derived-now.sh` does it at once.
 
@@ -721,8 +721,7 @@ Do this last: it empties the database.
   form: "Stopping % must be above 0 and below 100."
 - [ ] **Do** **Show advanced options**. **Expect** **Wordmap (-w)** and **Rack
   Info Table (-rit)** ticked, with a note that a table costs a contributor
-  about 1.9 GB, and **Word Info Table (-wit)** ticked too, with a note that
-  the server builds it once per lexicon; unticking it hides the note.
+  about 1.9 GB, and no **Word Info Table (-wit)** box (the table is retired).
 - [ ] **Do** pair the CSW24 lexicon with the `FRA20` leaves. **Expect** "leaves
   … are not compatible with lexicon …".
 - [ ] **Do** look at **Endgame and Preendgame**. **Expect** **Uses
@@ -748,7 +747,7 @@ Do this last: it empties the database.
 - [ ] **Do** delete `static-equity`. **Expect** "a job, a rating pool, a rating
   history or a clone references this player".
 
-### A-6 Wordmaps, rack info tables and word info tables
+### A-6 Wordmaps and rack info tables
 
 - [ ] **Do** open **Derived data**. **Expect** the CSW24 wordmap and rack info
   table the seeded jobs use, "built", with size and SHA-256.
@@ -758,10 +757,11 @@ Do this last: it empties the database.
 - [ ] **Do** keep **Derived data** open, with nothing building, while you make
   that job in another tab. **Expect** its new rows to appear within about ten
   seconds, without a reload.
-- [ ] **Do** make a player, leaving **Word Info Table (-wit)** ticked, and a
-  games job with it. **Expect** a "Word info table" row named for the lexicon
-  on **Derived data** and on the job's page, built within seconds, and the
-  player's page to say "Word Info Table: yes" under **All settings**.
+- [ ] **Do** make a player and a games job with it. **Expect** no "Word info
+  table" row for it on **Derived data** or on the job's page, and no Word
+  Info Table row under **All settings** on the player's page: the table is
+  retired. (A "Word info table" row from before is still listed, marked
+  "retired".)
 
 ### A-7 Create jobs
 
@@ -1327,7 +1327,7 @@ These differ on the real site, and are checked there (README, "Deploying"):
 - Pages are HTTPS only: a page asked for over plain HTTP redirects, and the API
   over plain HTTP answers `426` rather than redirecting.
 - `/api/dev/login` does not exist: `404`.
-- Wordmaps, rack info tables and word info tables are built by a scheduled
+- Wordmaps and rack info tables are built by a scheduled
   task every hour (or at once by `scripts/build-derived-now.sh`), not within
   seconds.
 - Backups run nightly and **Backups** shows them; alarms mail on failure.

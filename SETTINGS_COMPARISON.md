@@ -82,7 +82,7 @@ The 82 "Not stored" rows break down as follows:
 | 14 | `ENDGAME` | `endgame` | command | Not stored | Interactive command. A games or game-pairs player solves its endgames in autoplay instead, as `endgame_plies` asks (see `eplies1`/`eplies2`). |
 | 15 | `PEG` | `peg` | command | Not stored | Interactive command. A games or game-pairs player solves its pre-endgames in autoplay instead, as `peg_max_bag` asks (see `pegbag1`/`pegbag2`). |
 | 16 | `AUTOPLAY` | `autoplay` | command | Run by a job type | Games and game-pairs jobs (`job_type` ([L381](backend/migrations/0001_initial.sql#L381))). Its `<num_games>` is `job_game_config.games_per_batch` ([L706](backend/migrations/0001_initial.sql#L706)) / `job_game_pair_config.pairs_per_batch` ([L733](backend/migrations/0001_initial.sql#L733)) (sent as `game_requests.num_games` ([L1025](backend/migrations/0001_initial.sql#L1025))); its recorder list is `games` plus `positions` when `capture_positions` ([L724](backend/migrations/0001_initial.sql#L724)) is on, or `divergentpositions` on a pairs job with `capture_first_divergence` ([L752](backend/migrations/0001_initial.sql#L752)) too. |
-| 17 | `CONVERT` | `convert` | command | Recorded | Not a setting. The server and workers run it to build wordmaps, rack info tables and word info tables, tracked in `derived_data` ([L307](backend/migrations/0001_initial.sql#L307)). |
+| 17 | `CONVERT` | `convert` | command | Recorded | Not a setting. The server and workers run it to build wordmaps and rack info tables (no word info table: retired), tracked in `derived_data` ([L307](backend/migrations/0001_initial.sql#L307)). |
 | 18 | `CONTRIBUTE` | `contribute` | command | Not stored | The worker's entry point, not a setting. |
 | 19 | `P1_NAME` | `p1` | command | Not stored | Cosmetic. birdtest's own label is `player_configs.name` ([L546](backend/migrations/0001_initial.sql#L546)), which MAGPIE never reads. |
 | 20 | `P2_NAME` | `p2` | command | Not stored | Cosmetic. birdtest's own label is `player_configs.name` ([L546](backend/migrations/0001_initial.sql#L546)), which MAGPIE never reads. |
@@ -98,19 +98,19 @@ The 82 "Not stored" rows break down as follows:
 | 30 | `USE_WMP` | `wmp` | option | Stored (per-player form) | Global form of `w1`/`w2`: `player_configs.use_wordmap` ([L594](backend/migrations/0001_initial.sql#L594)) on each player config. |
 | 31 | `USE_RIT` | `rit` | option | Stored (per-player form) | Global form of `rit1`/`rit2`: `player_configs.use_rit` ([L595](backend/migrations/0001_initial.sql#L595)) on each player config. |
 | 32 | `USE_MMAP_FOR_RIT` | `ritmmap` | option | Not stored | Worker-local; doesn't change what a task computes. (`contribute` mmaps tables unless the contributor turns it off.) |
-| 33 | `USE_WIT` | `wit` | option | Stored (per-player form) | Global form of `wit1`/`wit2`: `player_configs.use_wit` ([L596](backend/migrations/0001_initial.sql#L596)) on each player config. |
+| 33 | `USE_WIT` | `wit` | option | Stored (per-player form) | Global form of `wit1`/`wit2`: `player_configs.use_wit` ([L596](backend/migrations/0001_initial.sql#L596)) on each player config. Retired: stored, with no effect; every request states `use_wit: false`. |
 | 34 | `LEAVES` | `leaves` | option | Stored (per-player form) | Global form of `k1`/`k2`: `player_configs.klv_id` ([L560](backend/migrations/0001_initial.sql#L560)) on each player config. |
 | 35 | `P1_LEXICON` | `l1` | option | Stored | `player_configs.kwg_id` ([L559](backend/migrations/0001_initial.sql#L559)) on each player config |
 | 36 | `P1_USE_WMP` | `w1` | option | Stored | `player_configs.use_wordmap` ([L594](backend/migrations/0001_initial.sql#L594)) on each player config |
 | 37 | `P1_USE_RIT` | `rit1` | option | Stored | `player_configs.use_rit` ([L595](backend/migrations/0001_initial.sql#L595)) on each player config; the table's hash comes from `derived_data` ([L308](backend/migrations/0001_initial.sql#L308)) (role `rit`) |
-| 38 | `P1_USE_WIT` | `wit1` | option | Stored | `player_configs.use_wit` ([L596](backend/migrations/0001_initial.sql#L596)) on each player config; the table's hash comes from `derived_data` ([L308](backend/migrations/0001_initial.sql#L308)) (role `wit`) |
+| 38 | `P1_USE_WIT` | `wit1` | option | Stored | `player_configs.use_wit` ([L596](backend/migrations/0001_initial.sql#L596)) on each player config. Retired: stored, with no effect; every request states `use_wit: false`, and no table is built or pinned (old `derived_data` rows of role `wit` are inert) |
 | 39 | `P1_LEAVES` | `k1` | option | Stored | `player_configs.klv_id` ([L560](backend/migrations/0001_initial.sql#L560)) on each player config |
 | 40 | `P1_MOVE_SORT_TYPE` | `s1` | option | Stored | `player_configs.sort_strategy` ([L548](backend/migrations/0001_initial.sql#L548)) on each player config |
 | 41 | `P1_MOVE_RECORD_TYPE` | `r1` | option | Stored | `player_configs.recorder_type` ([L547](backend/migrations/0001_initial.sql#L547)) on each player config |
 | 42 | `P2_LEXICON` | `l2` | option | Stored | `player_configs.kwg_id` ([L559](backend/migrations/0001_initial.sql#L559)) on each player config |
 | 43 | `P2_USE_WMP` | `w2` | option | Stored | `player_configs.use_wordmap` ([L594](backend/migrations/0001_initial.sql#L594)) on each player config |
 | 44 | `P2_USE_RIT` | `rit2` | option | Stored | `player_configs.use_rit` ([L595](backend/migrations/0001_initial.sql#L595)) on each player config; the table's hash comes from `derived_data` ([L308](backend/migrations/0001_initial.sql#L308)) (role `rit`) |
-| 45 | `P2_USE_WIT` | `wit2` | option | Stored | `player_configs.use_wit` ([L596](backend/migrations/0001_initial.sql#L596)) on each player config; the table's hash comes from `derived_data` ([L308](backend/migrations/0001_initial.sql#L308)) (role `wit`) |
+| 45 | `P2_USE_WIT` | `wit2` | option | Stored | `player_configs.use_wit` ([L596](backend/migrations/0001_initial.sql#L596)) on each player config. Retired: stored, with no effect; every request states `use_wit: false`, and no table is built or pinned (old `derived_data` rows of role `wit` are inert) |
 | 46 | `P2_LEAVES` | `k2` | option | Stored | `player_configs.klv_id` ([L560](backend/migrations/0001_initial.sql#L560)) on each player config |
 | 47 | `P2_MOVE_SORT_TYPE` | `s2` | option | Stored | `player_configs.sort_strategy` ([L548](backend/migrations/0001_initial.sql#L548)) on each player config |
 | 48 | `P2_MOVE_RECORD_TYPE` | `r2` | option | Stored | `player_configs.recorder_type` ([L547](backend/migrations/0001_initial.sql#L547)) on each player config |
@@ -532,7 +532,10 @@ Every label is in Title Case, and the player-config form uses the same names, wi
 | 31 | Nested Strides | `peg_nested_strides` | `pegnstrides` | the same |
 | 32 | Wordmap | `use_wordmap` | `w1`/`w2` (`wmp`) | n/a |
 | 33 | Rack Info Table | `use_rit` | `rit1`/`rit2` (`rit`) | n/a (leave jobs refuse it) |
-| 34 | Word Info Table | `use_wit` | `wit1`/`wit2` (`wit`) | n/a |
+
+`use_wit` (`wit1`/`wit2`, `wit`) has no row: the word info table is retired,
+the stored value has no effect, and it is neither shown nor counted as a
+difference between two players.
 
 How the "Never read by" column affects the display:
 
@@ -558,9 +561,9 @@ search in a few words heads the table instead -- under each player's name in
 a job's table, beside the name on a config's page, and in `playersLine` on
 the job page -- leaving out what the job never reads.
 
-Wordmap, rack info table and word info table come last. They only make move
-generation faster: a wordmap and a word info table are exact, and all three are
-checked against the hash pinned in `derived_data`. None of them changes which
+Wordmap and rack info table come last. They only make move
+generation faster: a wordmap is exact, and both are
+checked against the hash pinned in `derived_data`. Neither changes which
 move is played.
 
 ## Coverage check
@@ -613,7 +616,7 @@ type:
 | `pegnstrides` | Player 30 |
 | `w1`, `w2`, `wmp` | Player 31 |
 | `rit1`, `rit2`, `rit` | Player 32 |
-| `wit1`, `wit2`, `wit` | Player 33 |
+| `wit1`, `wit2`, `wit` | Retired: stored (`use_wit`), not displayed |
 
 The **Recorded** rows are not settings, so they appear in neither list:
 

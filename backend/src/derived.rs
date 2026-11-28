@@ -1,11 +1,10 @@
-//! Wordmaps, rack info tables and word info tables: what a job needs, and the
-//! reference copies the server builds so a worker's can be checked.
+//! Wordmaps and rack info tables: what a job needs, and the reference copies
+//! the server builds so a worker's can be checked.
 //!
-//! See README.md's "MAGPIE on the server". A worker derives all three files
-//! locally from data the job pins, because a wordmap is 179 MB, a rack info
-//! table 1.9 GB and a word info table 122 MB (each for CSW24), and none of them
-//! can be shipped. Nothing checked them: a rack info table was refused
-//! outright, a word info table was switched off, and a wordmap was covered
+//! See README.md's "MAGPIE on the server". A worker derives both files
+//! locally from data the job pins, because a wordmap is 179 MB and a rack info
+//! table 1.9 GB (each for CSW24), and neither can be shipped. Nothing checked
+//! them: a rack info table was refused outright, and a wordmap was covered
 //! only by a sidecar naming the `.kwg` it was built from -- which says a file
 //! was built from the right things and still trusts the builder. A CSW24
 //! wordmap built in December 2025 and one built nine months later differ in
@@ -15,6 +14,15 @@
 //! So the server builds its own copy with a pinned MAGPIE, keeps the hash,
 //! throws the file away, and sends the hash with the claim. The worker builds
 //! its own and uses it only if the bytes agree.
+//!
+//! **The word info table is retired.** MAGPIE measured no speedup from it and
+//! is dropping it, so no job needs one whatever its players' stored
+//! `use_wit`: none is requested, built, pinned in a claim or waited for. The
+//! role's old `derived_data` rows stay (the `'wit'` value of the role CHECK
+//! too) and are inert: every query below that matches a row to this binary's
+//! builder has no builder for `wit` (the `CASE` yields NULL, which equals
+//! nothing), so such a row is never taken to build, never matched to a job,
+//! and never retried.
 //!
 //! **Why a job waits for this.** A job whose derived files are not built yet is
 //! not dispatched, the same way a leave-generation job waits for its universe
@@ -63,12 +71,12 @@ const MAX_ATTEMPTS: i32 = 3;
 /// A derived file some job's tasks will load.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DerivedNeed {
-    /// `wmp`, `rit` or `wit`.
+    /// `wmp` or `rit`.
     pub role: String,
     /// The name the worker loads it under.
     pub name: String,
     pub kwg_id: Uuid,
-    /// `None` for a wordmap and a word info table.
+    /// `None` for a wordmap.
     pub klv_id: Option<Uuid>,
     pub letterdist_id: Uuid,
 }
@@ -106,15 +114,16 @@ const NEEDS_CTE: &str = "WITH players AS (
          SELECT player_config_id FROM job_opening_rack_config WHERE job_id = $1
      ),
      wants AS (
-         SELECT pc.kwg_id, pc.klv_id, pc.use_wordmap, pc.use_rit, pc.use_wit
+         -- `use_wit` is not read: the word info table is retired, and a
+         -- player with it stored needs nothing for it.
+         SELECT pc.kwg_id, pc.klv_id, pc.use_wordmap, pc.use_rit
          FROM player_configs pc JOIN players p ON p.id = pc.id
          UNION ALL
          -- A leave job's player, never with a rack info table: every
          -- generation plays with a different KLV, which is exactly what a
          -- table would cache. Job creation refuses a player asking for one;
-         -- this says so again rather than trusting it. A word info table is
-         -- the lexicon's, which no generation changes, so it may have one.
-         SELECT pc.kwg_id, NULL::uuid, pc.use_wordmap, false, pc.use_wit
+         -- this says so again rather than trusting it.
+         SELECT pc.kwg_id, NULL::uuid, pc.use_wordmap, false
          FROM job_leave_config c JOIN player_configs pc ON pc.id = c.player_config_id
          WHERE c.job_id = $1
      ),
@@ -131,11 +140,6 @@ const NEEDS_CTE: &str = "WITH players AS (
          JOIN input_data kwg ON kwg.id = w.kwg_id
          JOIN input_data klv ON klv.id = w.klv_id
          WHERE w.use_rit
-         UNION
-         -- A word info table is built from the .kwg alone: no wordmap.
-         SELECT 'wit', kwg.name, w.kwg_id, NULL::uuid
-         FROM wants w JOIN input_data kwg ON kwg.id = w.kwg_id
-         WHERE w.use_wit
      )";
 
 /// Every derived file the job's tasks will load, deduplicated.
@@ -289,7 +293,7 @@ pub async fn status_for_job(
          FROM needs n
          LEFT JOIN derived_data d
            ON d.role = n.role AND d.name = n.name
-          AND d.builder = CASE n.role WHEN 'wmp' THEN $2 WHEN 'rit' THEN $3 WHEN 'wit' THEN $5 END
+          AND d.builder = CASE n.role WHEN 'wmp' THEN $2 WHEN 'rit' THEN $3 END
           AND d.kwg_id = n.kwg_id
           AND d.klv_id IS NOT DISTINCT FROM n.klv_id
           AND d.letterdist_id = $4
@@ -299,7 +303,6 @@ pub async fn status_for_job(
     .bind(builders.wmp())
     .bind(builders.rit())
     .bind(letterdist_id)
-    .bind(builders.wit())
     .fetch_all(&mut *conn)
     .await?;
 
@@ -364,7 +367,7 @@ pub async fn files_for_job(
          JOIN jobs j ON j.id = $1
          LEFT JOIN derived_data d
            ON d.role = n.role AND d.name = n.name
-          AND d.builder = CASE n.role WHEN 'wmp' THEN $2 WHEN 'rit' THEN $3 WHEN 'wit' THEN $4 END
+          AND d.builder = CASE n.role WHEN 'wmp' THEN $2 WHEN 'rit' THEN $3 END
           AND d.kwg_id = n.kwg_id
           AND d.klv_id IS NOT DISTINCT FROM n.klv_id
           AND d.letterdist_id = j.letterdist_id
@@ -373,7 +376,6 @@ pub async fn files_for_job(
     .bind(job_id)
     .bind(builders.wmp())
     .bind(builders.rit())
-    .bind(builders.wit())
     .fetch_all(&mut *conn)
     .await?)
 }
@@ -499,6 +501,10 @@ struct Lease {
 /// row, it answered "nothing to build", and every row requested after it --
 /// after a MAGPIE upgrade, every row the new builder was asked for -- waited
 /// behind a build this binary will never do.
+///
+/// A word info table's row (role `wit`, retired) has no builder here at all:
+/// the `CASE` below yields NULL for it, so it is never taken, and never
+/// counted as waiting for another builder either.
 async fn take_next(pool: &PgPool, builders: &Builders) -> AppResult<Option<Lease>> {
     // A build that died on its last attempt -- the builder task killed, out
     // of memory on a 2.4 GB table -- recorded nothing, and its row sat in
@@ -521,7 +527,7 @@ async fn take_next(pool: &PgPool, builders: &Builders) -> AppResult<Option<Lease
          WHERE ((state = 'pending' AND (leased_until IS NULL OR leased_until < now()))
                 OR (state = 'building' AND leased_until < now()))
            AND attempts < $1
-           AND builder = CASE role WHEN 'wmp' THEN $2 WHEN 'rit' THEN $3 WHEN 'wit' THEN $4 END
+           AND builder = CASE role WHEN 'wmp' THEN $2 WHEN 'rit' THEN $3 END
          ORDER BY requested_at
          FOR UPDATE SKIP LOCKED
          LIMIT 1",
@@ -529,7 +535,6 @@ async fn take_next(pool: &PgPool, builders: &Builders) -> AppResult<Option<Lease
     .bind(MAX_ATTEMPTS)
     .bind(builders.wmp())
     .bind(builders.rit())
-    .bind(builders.wit())
     .fetch_optional(&mut *tx)
     .await?;
     let Some(row) = row else {
@@ -540,11 +545,10 @@ async fn take_next(pool: &PgPool, builders: &Builders) -> AppResult<Option<Lease
         let waiting: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM derived_data
              WHERE state = 'pending'
-               AND builder <> CASE role WHEN 'wmp' THEN $1 WHEN 'rit' THEN $2 WHEN 'wit' THEN $3 END",
+               AND builder <> CASE role WHEN 'wmp' THEN $1 WHEN 'rit' THEN $2 END",
         )
         .bind(builders.wmp())
         .bind(builders.rit())
-        .bind(builders.wit())
         .fetch_one(pool)
         .await?;
         if waiting > 0 {
@@ -552,7 +556,6 @@ async fn take_next(pool: &PgPool, builders: &Builders) -> AppResult<Option<Lease
                 waiting,
                 wmp = %builders.wmp(),
                 rit = %builders.rit(),
-                wit = %builders.wit(),
                 "derived files are queued for a builder this MAGPIE does not have"
             );
         }
@@ -783,6 +786,14 @@ async fn build(
     magpie: &Magpie,
     lease: &Lease,
 ) -> AppResult<(String, i64)> {
+    // Retired: MAGPIE is dropping the conversion, and nothing uses the table.
+    // `take_next` never leases such a row; this says so again, before any
+    // input is fetched, rather than run a conversion if one ever got here.
+    if lease.role == "wit" {
+        return Err(AppError::internal(
+            "the word info table is retired: this server no longer builds one",
+        ));
+    }
     let scratch = ScratchData::empty().await?;
     let (lexicon, kwg) = input_bytes(pool, artifacts, lease.kwg_id).await?;
     let (letterdist, ld) = input_bytes(pool, artifacts, lease.letterdist_id).await?;
@@ -797,13 +808,6 @@ async fn build(
 
     let built = match lease.role.as_str() {
         "wmp" => scratch.lexicon_path(&lexicon, ".wmp"),
-        // From the .kwg alone, named for the lexicon as MAGPIE's load finds
-        // it, in the layout WIT builder 1 always wrote -- see
-        // `Magpie::convert_word_info_table`.
-        "wit" => {
-            magpie.convert_word_info_table(&scratch, &lexicon, &letterdist).await?;
-            scratch.lexicon_path(&lexicon, ".wit")
-        }
         "rit" => {
             let klv_id = lease.klv_id.ok_or_else(|| {
                 AppError::internal("a rack info table row has no leaves to build from")

@@ -35,11 +35,10 @@ Each case is selectable with `--cases` (default: every M case):
   declines with `derived_mismatch`, and both digests reach
   `worker_data_gaps`.
 - `M-12` Players that solve their endgames and pre-endgames.
-- `M-13` A `use_wit` job is not dispatched until its word info table is
-  built. A worker whose table does not match the server's hash declines with
-  `derived_mismatch`; with the right hash it builds a table with the server's
-  bytes, from the lexicon alone (no wordmap), and plays with it. On the
-  two-letter data, like M-10.
+- `M-13` The word info table is retired. A job whose player has `use_wit`
+  stored queues no build and is dispatched at once, with no build run, and a
+  real contributor plays it without building a table. Passes on a MAGPIE that still has the
+  table and on one that has dropped it. On the two-letter data, like M-10.
 - `M-14` A game-pairs job keeping first divergences stores, from each pair
   that diverged, both games' positions at one turn of one position, each with
   that player's own best move, and nothing from pairs played identically.
@@ -281,9 +280,6 @@ def create_player(ctx: Context, data: dict, name: str, body: dict) -> str:
     created = ctx.post("/api/admin/player-configs", f"create player config {name}", {
         "name": name, "recorder_type": "best", "sort_strategy": "equity",
         "kwg_id": data["kwg"], "klv_id": data["klv"], "num_plays_recorded": 5,
-        # No word info table unless a case asks for one: the server's default
-        # is on, and a table makes a job wait for the derived-file builder.
-        "use_wit": False,
         **body,
     })
     return created["id"]
@@ -1203,16 +1199,16 @@ def case_rack_info_table(ctx: Context) -> None:
             worker.remove()
 
 
-def case_word_info_table(ctx: Context) -> None:
+def case_word_info_table_retired(ctx: Context) -> None:
     """M-13"""
     deactivate_everything(ctx)
     remove_small_data(ctx)
     worker = None
-    where = "role = 'wit' AND name = 'CSW21_ab' AND state = 'built'"
     try:
         data = small_data(ctx)
-        # Player 1 alone asks for the table, and neither asks for a wordmap:
-        # the table is built from the .kwg alone.
+        # Player 1 has `use_wit` stored, as a config from before the table was
+        # retired does, and neither asks for a wordmap: the job needs nothing
+        # built.
         players = {
             "player1_config_id": create_player(ctx, data, "e2e-ab-wit-equity",
                                                {"use_wit": True, "use_wordmap": False,
@@ -1221,53 +1217,29 @@ def case_word_info_table(ctx: Context) -> None:
                                                {"sort_strategy": "score", "use_wordmap": False,
                                                 "use_rit": False}),
         }
-        mismatched = create_and_activate(ctx, data, games_body(players, 2))
-        roles = ctx.psql("SELECT string_agg(role || ' ' || name || ' ' || state, ', ') "
-                         "FROM derived_data WHERE kwg_id = "
-                         f"'{data['kwg']}'")
-        expect(roles == "wit CSW21_ab pending", f"derived rows before any build: {roles!r}")
-        claim = requests.post(f"{ctx.args.api}/api/worker/task",
-                              json={"magpie_version": "0.1.3", "board_dim": 15,
-                                    "rack_size": 7, "unsupported_jobs": []},
-                              timeout=30)
-        expect(claim.status_code == 204,
-               f"a job waiting on its table dispatched: {claim.status_code} {claim.text[:300]}")
-
-        build_derived(ctx)
-        server_hash = ctx.psql(f"SELECT sha256 FROM derived_data WHERE {where}")
-        expect(len(server_hash) == 64, f"no built word info table recorded: {server_hash!r}")
-
-        # A server whose builder differs: some other hash, written before the
-        # job's first claim (the claim path remembers a job's hashes).
-        altered = server_hash[:-1] + ("0" if server_hash[-1] != "0" else "1")
-        ctx.psql(f"UPDATE derived_data SET sha256 = '{altered}' WHERE {where}")
-        worker = Worker(ctx, "m13", small=True)
-        output = worker.run(tasks=1, succeed=False)
-        expect("declining this task: a file built here does not match" in output,
-               f"MAGPIE did not decline over the word info table:\n{output[-2000:]}")
-        expect(decline_reasons(ctx, mismatched) == ["derived_mismatch"],
-               f"decline reasons: {decline_reasons(ctx, mismatched)}")
-        gaps = data_gaps(ctx, mismatched)
-        expect(gaps == [["wit", "CSW21_ab", altered, server_hash]],
-               f"worker_data_gaps: {gaps}, expected wit CSW21_ab {altered} / {server_hash}")
-        ctx.psql(f"UPDATE derived_data SET sha256 = '{server_hash}' "
-                 "WHERE role = 'wit' AND name = 'CSW21_ab'")
-        delete_job(ctx, mismatched)
-
-        # The same players in a new job, with the server's own hash.
+        stored = {c["name"]: c["use_wit"]
+                  for c in ctx.get("/api/admin/player-configs", "list player configs")
+                  if c["id"] in players.values()}
+        expect(stored == {"e2e-ab-wit-equity": True, "e2e-ab-wit-score": False},
+               f"use_wit as stored (given, else false): {stored}")
         job_id = create_and_activate(ctx, data, games_body(players, 2))
+        rows = ctx.psql(f"SELECT COUNT(*) FROM derived_data WHERE kwg_id = '{data['kwg']}'")
+        expect(rows == "0", f"a use_wit job queued {rows} derived builds")
+        needed = ctx.get(f"/api/admin/jobs/{job_id}/derived-data", "the job's derived files")
+        expect(needed == [], f"a use_wit job waits on {needed}")
+
+        # No build is run: the job is dispatched as it stands. (What the
+        # claim says -- no `wit` file pinned, `use_wit` false for both players
+        # -- is the backend's I-DERIVED-11.)
+        worker = Worker(ctx, "m13", small=True)
         worker.run(tasks=2)
-        built = list(worker.data.rglob("CSW21_ab.wit"))
-        expect(len(built) == 1, f"the worker built no CSW21_ab.wit: {built}")
-        expect(sha256_file(built[0]) == server_hash,
-               f"the worker's table {sha256_file(built[0])} is not the server's {server_hash}")
-        expect(not list(worker.data.rglob("CSW21_ab.wmp")),
-               "the worker built a wordmap nobody asked for")
-        expect(completed_claims(ctx, job_id) == 2, "the word-info-table job completed no tasks")
+        built = [p.name for p in worker.data.rglob("*") if p.suffix in (".wit", ".wmp", ".rit")]
+        expect(built == [], f"the worker built tables nobody asked for: {built}")
+        expect(completed_claims(ctx, job_id) == 2, "the use_wit job completed no tasks")
         stats = ctx.get(f"/api/jobs/{job_id}", "job stats")
         expect(stats["games"]["units_completed"] == 4, f"games: {stats['games']}")
-        log(f"M-13: dispatched only after the build; a wrong hash is declined; the worker's "
-            f"CSW21_ab.wit matches {server_hash[:12]} and played 4 games with it")
+        log("M-13: a stored use_wit queues no build; the job was dispatched at once and the "
+            "worker played 4 games without a word info table")
     finally:
         remove_small_data(ctx)
         if worker:
@@ -1536,7 +1508,7 @@ CASES = {
     "M-10": case_rack_info_table,
     "M-11": case_derived_mismatch,
     "M-12": case_solvers,
-    "M-13": case_word_info_table,
+    "M-13": case_word_info_table_retired,
     "M-14": case_first_divergences,
     "M-15": case_consensus,
     "M-16": case_inference,

@@ -225,7 +225,7 @@ services:
   # The derived-file builder, as production runs it in a scheduled ECS task
   # (infra/derived.tf): the backend image with a different entrypoint, which
   # builds what `derived_data` has queued, up to eight files, and exits. Nothing else in this stack builds a
-  # wordmap, a rack info table or a word info table, so a job that asks for one sits undispatched
+  # wordmap or a rack info table, so a job that asks for one sits undispatched
   # -- visible at /admin/derived-data -- until this is run:
   #
   #   docker compose run --rm derived-builder
