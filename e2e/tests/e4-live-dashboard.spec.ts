@@ -3,9 +3,9 @@ import { ADMIN_STATE, SEEDED_DATA } from '../lib/env';
 
 test.use({ storageState: ADMIN_STATE });
 
-/** A static player through the form, with the wordmap, rack info table and
- *  word info table turned off: nothing below tier 6 builds any of them, and a
- *  job waiting on one would never dispatch. */
+/** A static player through the form, with the wordmap and rack info table
+ *  turned off: nothing below tier 6 builds either, and a job waiting on one
+ *  would never dispatch. */
 async function createStaticConfig(page: Page, name: string, sort: 'equity' | 'score') {
   await page.goto('/admin/player-configs/new');
   await page.getByLabel('Name').fill(name);
@@ -15,9 +15,8 @@ async function createStaticConfig(page: Page, name: string, sort: 'equity' | 'sc
   await page.getByRole('button', { name: 'Show advanced options' }).click();
   await page.getByLabel('Wordmap (-w)').uncheck();
   await page.getByLabel('Rack Info Table (-rit)').uncheck();
-  // On by default, unlike MAGPIE's -wit.
-  await expect(page.getByLabel('Word Info Table (-wit)')).toBeChecked();
-  await page.getByLabel('Word Info Table (-wit)').uncheck();
+  // Retired: the form offers no word info table.
+  await expect(page.getByLabel('Word Info Table (-wit)')).toHaveCount(0);
   await page.getByRole('button', { name: 'Create' }).click();
   await expect(page).toHaveURL(/\/admin\/player-configs$/);
   await expect(page.locator('tbody tr', { hasText: name })).toContainText(sort);

@@ -2112,7 +2112,7 @@ is the first thing that breaks.
 4. Upload every `kwg` and `klv` entry's bytes to the object store, keyed by
    digest, while the archive is still in memory — re-downloading 190 MB at
    confirmation time for files already hashed would be pure waste. The server
-   builds reference wordmaps, rack info tables and word info tables from these;
+   builds reference wordmaps and rack info tables from these;
    a `winpct` file is neither read nor built from server-side, so it stays
    digest-only. An object already present is skipped, so a tarball whose
    lexica have not changed uploads nothing. This happens **before** anything is staged: a row that names
@@ -4348,7 +4348,7 @@ MAGPIE's per-player settings, where `N` is 1 or 2:
 | `use_wordmap` | `-wN` | applied directly against `players_data`, not `-wN`'s own arg parsing, and **before** the task's lexicon loads, which is when MAGPIE decides whether to load a wordmap |
 | `use_rit` | — | applied against `players_data` the same way, and **before** the lexicon loads |
 | `rit_name` | — | The name to load the table under, `<lexicon>.<leaves>`. A table stores precomputed leave values, so it belongs to the pair rather than the lexicon; the server pins a hash for this exact name (see [Wordmap and rack info table provenance](#wordmap-and-rack-info-table-provenance)) |
-| `use_wit` | `-witN` | applied against `players_data` the same way, and **before** the lexicon loads. The table is named for the lexicon and built from the `.kwg` alone; the server pins a hash for it as a `wit` entry |
+| `use_wit` | `-witN` | Retired: always `false`, whatever the player config stores, and the server pins no `wit` entry. The key is kept for older clients, which apply it as they do `use_rit`; a MAGPIE that has dropped the word info table accepts and ignores it |
 | `min_play_iterations` | `-miN` | |
 | `threshold` | `-thN` | `'none'` \| `'gk16'` |
 | `sampling_rule` | `-saN` | `'round_robin'` \| `'top_two_ids'` |
@@ -4412,7 +4412,7 @@ a new MAGPIE setting has a table it visibly is not in.
 | Board size and rack size (`BOARD_DIM`, `RACK_SIZE` — compile-time, `make magpie BOARD_DIM=… RACK_SIZE=…`) | Yes — another rack size draws other racks and scores every bingo differently | Stated in every claim (`board_dim`, `rack_size`); a build other than 15 and 7 is sent an `unsupported_build` shutdown and handed nothing |
 | Win% model (`-winpct`) | For simmers | From whichever player states one; pinned by digest |
 | Wordmap (`-w1`/`-w2`), rack info table (`-rit*`) | They must not — but a stale or mismatched file does | Flags stated per player and set *before* the lexical load; the file's bytes must match the hash the server built, or the task is declined. A table is loaded by its pair's name, never the lexicon's |
-| Word info table (`-wit*`) | It must not — but a stale one prunes legal plays | Stated per player (`use_wit`, on unless a config opts out) and set *before* the lexical load; the file's bytes must match the hash the server built (role `wit`), or the task is declined |
+| Word info table (`-wit*`) | It must not — but a stale one prunes legal plays | Retired, and never loaded: every request states `use_wit: false` for each player (whatever its config stores), set *before* the lexical load, and no `wit` file is built or pinned |
 | Recorder (`-r*`), sort (`-s*`) | The recorder only for an opening-rack static analysis (autoplay generates with its own, `config.c` `impl_move_gen` being the only reader); the sort, yes | Required per player |
 | Plies, candidate plays, iterations, minimum play iterations, stopping condition, time limit, threshold, sampling rule, inference and its margin, utility weights (`-pl*`, `-np*`, `-i*`, `-mi*`, `-sc*`, `-tl*`, `-th*`, `-sa*`, `-si*`, `-im*`, `-uwin*`, `-uspread*`, `-uspreadscale*`) | Yes | `num_plies` and `num_plays` required of every player, the rest of every simmer; all reset to MAGPIE's defaults first. An opening-rack task copies the player's into the run-wide settings `impl_move_gen` and `impl_sim` read, and forces inference off (there is no previous play, and `game_history` is whatever the contributor last loaded). A time limit must be 0 |
 | Bingo bonus (`-bb`), simulation cutoff (`-cutoff`) | Yes | Required at the top of every request (the cutoff where the job can simulate) |
@@ -4571,10 +4571,11 @@ pentanomial and the divergent counts kept only as a diagnostic.
 
 ### Wordmap and rack info table provenance
 
-The word info table (`use_wit`, role `wit`) goes through everything below the
-way a wordmap does -- named for its lexicon, built from the `.kwg` alone, its
-hash pinned by the server, and a claim that pins no hash for it declined, as
-for a wordmap or a rack info table.
+The word info table (`use_wit`, role `wit`) went through everything below the
+way a wordmap does, from 2026-10 until MAGPIE retired it (no speedup, the same
+moves). It is no longer part of this: no job needs one, the server builds and
+pins none, and every request states `use_wit: false` -- see the note at the
+end of this section's worker half.
 
 Whether either file is used is the **job's** decision, not the client's: both
 are player settings like any other, sent as `use_wordmap` and `use_rit` on each
@@ -4704,21 +4705,30 @@ Both write into `./data`, which is **assumed writable**. If it is not, that is a
 clear error and `contribute` stops — there is no fallback location. A job that
 asked for neither file never reaches this path.
 
-MAGPIE can open a third file by lexicon name as it loads: a **word info table**
-(`.wit`), a per-substring letter mask move generation prunes with. It is
-opt-in on the CLI (`-wit`), but on by default here: a player config states
-`use_wit`, which the API defaults to true (it speeds move generation and costs
-a few seconds' build and ~122 MB for CSW24), and every request states the flag for each player, so a
-contributor's `settings.txt` — or an earlier command in the same process —
-cannot carry one into a task. Built from the lexicon on disk a table prunes
-nothing legal; built from an older one, or by an older builder, it prunes plays
-that exist. So it is handled like the other two: the server builds one from the
-`.kwg` alone (`convert kwg2wit`, builder `wit-1`, about three seconds and
-122 MB for CSW24), pins its hash as a `wit` entry in `expected_data.derived`,
-and the worker builds its own and uses it only if the bytes agree. Unlike a
-rack info table it holds nothing a leave generation changes, so a leave job's
-player may use one. Until 2026-10 birdtest offered no setting for it, and
-contribute switched it off for both players before every load.
+MAGPIE could open a third file by lexicon name as it loads: a **word info
+table** (`.wit`), a per-substring letter mask move generation prunes with.
+From 2026-10 birdtest handled it like the other two -- a player config's
+`use_wit`, on by default, a reference build from the `.kwg` alone (`convert
+kwg2wit`, builder `wit-1`), its hash pinned as a `wit` entry in
+`expected_data.derived`. **It is retired.** MAGPIE measured no speedup from it
+(moves are identical with or without) and is removing the table, its
+conversions and, later, `wit_builder_version` from `builders`. So:
+
+- no job needs a word info table, whatever its players' stored `use_wit`: none
+  is queued, built, waited for or pinned in a claim;
+- every request still states `use_wit` for each player, always `false`, so an
+  older client -- which reads the key, and takes an absent one as false --
+  loads none, and a contributor's `settings.txt` cannot carry one into a task;
+  a newer MAGPIE accepts and ignores the key, and a `wit` entry too;
+- `use_wit` is still accepted when a player config is created (absent:
+  false), stored, and returned by the read APIs, with no effect; the column
+  and the `'wit'` value of `derived_data.role` stay until a later migration;
+- `builders` output parses with or without `wit_builder_version`, and the
+  server has no builder for the role: an old `derived_data` row of role `wit`
+  is listed on `/admin/derived-data` and is otherwise inert -- never taken to
+  build, never matched to a job, and refused by Retry (`400`);
+- a result's `derived_skipped` may still name `"wit"`, which older workers
+  send.
 
 #### Leave generation keeps tables off
 
@@ -4992,7 +5002,7 @@ pair.
 ```
 
 `204`. `reason` is `missing_data`, `magpie_version`, `unknown_job_type`,
-`derived_mismatch` — the worker built the wordmap, rack info table or word info
+`derived_mismatch` — the worker built the wordmap or rack info
 table the job pins and got different bytes, or (role `klv`) the leave KLV it
 fetched does not hash to `previous_artifact_sha256` or is not there (`404`);
 that one is the server's to
@@ -5656,7 +5666,7 @@ insert).
 | `rating_pool.created` / `rating_pool.member_added` / `rating_pool.member_removed` | Rating pool membership, each of which refits the pool |
 | `rating_pool.anchor_changed` | The pool's anchor or anchor rating moved, old and new in `reason` (`anchor=<id>@<rating> -> <id>@<rating>`); the pool refits in the same transaction |
 | `rating_pool.deleted` / `rating_pool.deleted.census` | Deleting a rating pool; the census names the pool and counts its members and runs |
-| `derived_data.retried` | An admin re-queueing a failed wordmap, rack info table or word info table build |
+| `derived_data.retried` | An admin re-queueing a failed wordmap or rack info table build |
 | `input_data.deleted` | An admin deleting an input data row (and the derived rows built from it) |
 | `player_config.deleted` | An admin deleting a player config |
 
@@ -5744,13 +5754,13 @@ Every action on a job below — allocations, complete, consensus, purge, delete,
 | `GET` | `/api/admin/input-data/imports/:id` | Poll an import: progress while running, the staged diff once staged (or `nothing_new`, every file already known), or the failure reason. |
 | `POST` | `/api/admin/input-data/imports/:id/confirm` | Insert the staged new and changed (collision) rows, in one transaction. |
 | `GET` | `/api/admin/jobs/:id/data-gaps` | What workers reported they were missing for this job, from `worker_data_gaps`. |
-| `GET` | `/api/admin/jobs/:id/derived-data` | The wordmaps, rack info tables and word info tables this job needs and where each build stands: `[{ role, name, state, error, attempts }]`, `state` one of `pending`, `building`, `built`, `failed` (a file not yet requested under this binary's builder is `pending`). A job is not dispatched until every one is `built`, so this is what an active job nothing claims from is waiting for; the admin job page lists it. `404` for no such job. |
+| `GET` | `/api/admin/jobs/:id/derived-data` | The wordmaps and rack info tables this job needs and where each build stands: `[{ role, name, state, error, attempts }]`, `state` one of `pending`, `building`, `built`, `failed` (a file not yet requested under this binary's builder is `pending`). A job is not dispatched until every one is `built`, so this is what an active job nothing claims from is waiting for; the admin job page lists it. `404` for no such job. |
 | `GET` | `/api/admin/jobs/:id/results/stream` | Newline-delimited JSON (`application/x-ndjson`) of every record for the job, streamed straight from a database cursor so a download never buffers a whole job in memory. The source table follows the job type: position analyses (each with its ranked moves and plies nested), game results, or leave-rack progress — the export's own queries. `?positions=true` (games and game-pairs jobs) streams the positions the job captured instead of its result rows. At most two run at once (a third gets `429`); a completed job with a ready export gets a `303` to it instead. A stream is complete exactly when it ends cleanly: what can fail before the first row (a connection, a leave job's settle) is a status, and a query that fails part-way cuts the body off with an error rather than ending it, which a client over HTTP/1.1 or later reports as a failed transfer (HTTP/1.0 has no chunks, and a cut reads as an end there). |
 | `POST` | `/api/admin/jobs/:id/export` | Build a job's results into one gzipped NDJSON object in the artifact store: a completed job's final corpus, or a snapshot of one still running. `202` with an id; the work runs on a background task. `409` while an export of the job is running, or for a completed job whose last claims are still in flight. |
 | `GET` | `/api/admin/jobs/:id/export` | The newest export for the job — `is_final`, or a snapshot as of `snapshot_at` — with a presigned `download_url` once it is ready, and, for a games or game-pairs job that captured positions, a `positions_download_url` for the second object holding them. |
 | `GET` | `/api/admin/workers` | The contributor list with anonymous workers' real UUIDs, which banning one needs; the public list carries pseudonyms only. |
-| `GET` | `/api/admin/derived-data` | Every wordmap, rack info table and word info table the server has been asked to build: state, builder, hash, attempts and the last error. A job whose files are not `built` is not dispatched, and this is where that wait — or the failure behind it — is visible. |
-| `POST` | `/api/admin/derived-data/retry` | Put one `failed` build back in the queue: `{ role, name, builder, kwg_id, klv_id, letterdist_id }`, as `GET /api/admin/derived-data` lists them (`klv_id` null for a wordmap); without the builder, `kwg_id` or `letterdist_id` it is a `400`, since rows can share a role and name, and a row that matches no failed build of this version's builders — a rack info table sent without its `klv_id` among them — is a `404`. Explicit rather than automatic: a failed attempt is tried again after 5 and then 15 minutes, which a passing outage survives, so a build that has failed three times failed for a reason a fourth attempt does not change — a missing or damaged input, a broken binary. |
+| `GET` | `/api/admin/derived-data` | Every wordmap and rack info table the server has been asked to build (and any word info table row from before that table was retired, listed with `buildable: false`): state, builder, hash, attempts and the last error. A job whose files are not `built` is not dispatched, and this is where that wait — or the failure behind it — is visible. |
+| `POST` | `/api/admin/derived-data/retry` | Put one `failed` build back in the queue: `{ role, name, builder, kwg_id, klv_id, letterdist_id }`, as `GET /api/admin/derived-data` lists them (`klv_id` null for a wordmap); without the builder, `kwg_id` or `letterdist_id` it is a `400`, since rows can share a role and name, a row of role `wit` is a `400` too (the word info table is retired and nothing builds one), and a row that matches no failed build of this version's builders — a rack info table sent without its `klv_id` among them — is a `404`. Explicit rather than automatic: a failed attempt is tried again after 5 and then 15 minutes, which a passing outage survives, so a build that has failed three times failed for a reason a fourth attempt does not change — a missing or damaged input, a broken binary. |
 | `GET` | `/api/admin/fleet` | What the field is running, from `task_claims.magpie_version`: workers and claims per version, over the claims completed in the last seven days and those made in that week and still open — an open claim older than a week, which lazy reclamation can leave behind long after its worker went (KL-1), is not counted (KL-32). |
 | `GET` | `/api/admin/backups` | Recent backup runs and how stale the newest successful one is. Read-only: backups are performed by a scheduled task, never by the server — see [Backups and Restore](#backups-and-restore). |
 | `POST` | `/api/admin/rating-pools` | Create a rating pool: name (as a job's: at most 100 characters, one line, stored trimmed), scope, and the anchor config that fixes the scale. The anchor joins as a member automatically. |
@@ -6090,7 +6100,7 @@ Protected by a layout guard (`/admin/+layout.svelte`) that requires `is_admin = 
 | `/admin/audit-log` | Audit log viewer — filterable by action and target type; paginated. (Not by actor: the page has no actor filter.) |
 | `/admin/input-data` | Input data browser and import wizard — pick a tarball date, watch the import, review the staged diff, confirm. |
 | `/admin/fleet` | What MAGPIE versions have claimed work recently, from `task_claims.magpie_version`. |
-| `/admin/derived-data` | The wordmap, rack info table and word info table build queue: what is built, pending or failed, and a retry for the failures. It reads the queue again for as long as it is open — every 3 s while anything is pending or building, every 10 s otherwise, not while the tab is hidden (`lib/poller.ts`) — so a build queued later shows up by itself; the admin job page's list of the files a job waits on does the same. Polled rather than pushed: the builder is a separate process on an hourly schedule, and a push would need Postgres `LISTEN`/`NOTIFY` for little gain. |
+| `/admin/derived-data` | The wordmap and rack info table build queue (rows of the retired word info table are still listed, marked retired): what is built, pending or failed, and a retry for the failures. It reads the queue again for as long as it is open — every 3 s while anything is pending or building, every 10 s otherwise, not while the tab is hidden (`lib/poller.ts`) — so a build queued later shows up by itself; the admin job page's list of the files a job waits on does the same. Polled rather than pushed: the builder is a separate process on an hourly schedule, and a push would need Postgres `LISTEN`/`NOTIFY` for little gain. |
 | `/admin/backups` | Recent backup runs and the staleness of the newest successful one. |
 
 ---
@@ -6228,7 +6238,7 @@ birdtest/
 │       │                           # data directories — see README.md, "MAGPIE on the server"
 │       ├── magpie_standard15.txt   # the board layout every scratch directory carries so MAGPIE starts
 │       ├── magpie_defaults.rs      # MAGPIE's defaults, written into player configs and jobs at creation
-│       ├── derived.rs              # wordmaps, rack info and word info tables: what a job needs, the build
+│       ├── derived.rs              # wordmaps and rack info tables: what a job needs, the build
 │       │                           # queue, the builds, and the dispatch gate
 │       ├── backups.rs              # reads the `backups` table; never performs a backup
 │       ├── board.rs                # a board layout as MAGPIE reads it: creation's check, and the

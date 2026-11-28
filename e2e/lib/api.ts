@@ -95,8 +95,7 @@ export class AdminApi {
       time_limit_secs: 0,
       num_plays_recorded: 10,
       use_wordmap: false,
-      use_rit: false,
-      use_wit: false
+      use_rit: false
     });
     return created.id;
   }
@@ -135,8 +134,7 @@ export class AdminApi {
       klv_id: data.klv,
       num_plays_recorded: plays,
       use_wordmap: false,
-      use_rit: false,
-      use_wit: false
+      use_rit: false
     });
     return created.id;
   }

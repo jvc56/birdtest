@@ -778,6 +778,9 @@ struct CreatePlayerConfigBody {
     use_wordmap: Option<bool>,
     #[serde(default)]
     use_rit: Option<bool>,
+    /// Retired, with no effect: MAGPIE is dropping the word info table. Still
+    /// accepted and stored (absent: false), and returned by the read APIs; no
+    /// table is built or pinned for it and assignments always say false.
     #[serde(default)]
     use_wit: Option<bool>,
     #[serde(default)]
@@ -1191,7 +1194,7 @@ async fn create_player_config(
     // it speeds move generation, and costs little. The server builds the
     // table before any job using it dispatches, once per lexicon: about three
     // seconds and 122 MB for CSW24.
-    .bind(body.use_wit.unwrap_or(true))
+    .bind(body.use_wit.unwrap_or(false))
     .bind(body.movegens_per_move)
     .fetch_one(&state.pool)
     .await
@@ -1864,10 +1867,10 @@ async fn insert_job(
     // blanks (`cannot create WMP with more than 2 blanks`, an abort): a job
     // that needs either on `english_super` was created, its build failed
     // three times, and it never dispatched, with nothing on its page to say
-    // why (the audit's pass 7). A word info table is built from the `.kwg`
-    // alone, which has no blanks, so it is no reason to refuse.
+    // why (the audit's pass 7). A job needs nothing else: the word info
+    // table is retired, and a player's stored `use_wit` asks for no file.
     if blanks > MAGPIE_MAX_WORDMAP_BLANKS
-        && crate::derived::needs_for_job(&mut *tx, job.id).await?.iter().any(|need| need.role != "wit")
+        && !crate::derived::needs_for_job(&mut *tx, job.id).await?.is_empty()
     {
         return Err(AppError::bad_request(
             "no wordmap or rack info table can be built for this letter distribution",
@@ -4150,8 +4153,10 @@ async fn list_derived_data(
                     concat_ws(', ', k.path || ' (' || k.tarball_date || ')',
                                     v.path || ' (' || v.tarball_date || ')',
                                     l.path || ' (' || l.tarball_date || ')') AS made_from,
-                    d.builder = CASE d.role WHEN 'wmp' THEN $1 WHEN 'rit' THEN $2
-                                            WHEN 'wit' THEN $3 END AS buildable,
+                    -- No builder for a word info table (retired): never
+                    -- buildable, whatever its old row says.
+                    COALESCE(d.builder = CASE d.role WHEN 'wmp' THEN $1 WHEN 'rit' THEN $2 END,
+                             false) AS buildable,
                     d.state, d.sha256, d.bytes, d.build_target, d.error, d.attempts,
                     d.requested_at, d.built_at
              FROM derived_data d
@@ -4162,7 +4167,6 @@ async fn list_derived_data(
         )
         .bind(state.builders.wmp())
         .bind(state.builders.rit())
-        .bind(state.builders.wit())
         .fetch_all(&state.pool)
         .await?,
     ))
@@ -4208,6 +4212,15 @@ async fn retry_derived_data(
             "name the build by role, name, builder, kwg_id, klv_id and letterdist_id, as the list gives them",
         ));
     };
+    // A word info table is retired: nothing builds one, so a retry would only
+    // leave the row pending for good. Refused by name rather than answered
+    // "no failed build", and before anything is reset.
+    if body.role == "wit" {
+        return Err(AppError::bad_request(
+            "the word info table is retired: this server no longer builds one,              and no job waits for it, so there is nothing to retry",
+        )
+        .with_field("role", "word info tables are retired and are not built"));
+    }
     // The reset and its audit row in one transaction: written after, a failed
     // insert left a build reset with no record of who reset it.
     let mut tx = state.pool.begin().await?;
@@ -4218,7 +4231,7 @@ async fn retry_derived_data(
            AND kwg_id = $4 AND klv_id IS NOT DISTINCT FROM $5 AND letterdist_id = $6
            -- A builder this version has: retried, any other row sat pending
            -- for good.
-           AND builder = CASE role WHEN 'wmp' THEN $7 WHEN 'rit' THEN $8 WHEN 'wit' THEN $9 END",
+           AND builder = CASE role WHEN 'wmp' THEN $7 WHEN 'rit' THEN $8 END",
     )
     .bind(&body.role)
     .bind(&body.name)
@@ -4228,7 +4241,6 @@ async fn retry_derived_data(
     .bind(letterdist_id)
     .bind(state.builders.wmp())
     .bind(state.builders.rit())
-    .bind(state.builders.wit())
     .execute(&mut *tx)
     .await?
     .rows_affected();

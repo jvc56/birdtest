@@ -440,7 +440,10 @@ jobs:
           set -euo pipefail
           magpie="$PWD/bin/magpie"
           # MAGPIE exits 0 on an error, so the output is what says it worked.
-          "$magpie" builders | tee /dev/stderr | grep -q '"wit_builder_version"'
+          # Any key the server requires; `wit_builder_version` is optional to
+          # it (the word info table is retired, and MAGPIE will stop printing
+          # the key), so it is not looked for.
+          "$magpie" builders | tee /dev/stderr | grep -q '"rit_builder_version"'
           # Each command as the server runs it (backend/src/magpie.rs): in a
           # scratch root whose ./data holds the inputs, on MAGPIE's two-letter
           # test lexicon. A help text that still names a conversion says nothing
@@ -468,20 +471,11 @@ jobs:
           }
           run convert dawg2wordmap CSW21_ab english_ab -threads 1
           run convert klvwmp2rit CSW21_ab english_ab CSW21_ab CSW21_ab -threads 1
-          # As Magpie::convert_word_info_table runs it: the version 4 layout
-          # through `kwg2witv4` (MAGPIE #749 and later), and `kwg2wit` only on
-          # a MAGPIE that does not know that conversion.
-          out=$("$magpie" convert kwg2witv4 CSW21_ab english_ab -threads 1 2>&1) || { echo "$out" >&2; exit 1; }
-          if grep -q 'unrecognized conversion type' <<<"$out"; then
-            run convert kwg2wit CSW21_ab english_ab -threads 1
-          elif grep -q '(error ' <<<"$out"; then
-            echo "$out" >&2; exit 1
-          else
-            echo "+ magpie convert kwg2witv4 CSW21_ab english_ab -threads 1"
-          fi
+          # No word info table: retired, and the server runs no conversion
+          # for one (a MAGPIE with `convert kwg2wit` and one without both pass).
           run createdata klv zero english_ab
           run convert rackequity2klv racks english_ab -threads 1
-          for f in CSW21_ab.wmp CSW21_ab.rit CSW21_ab.wit zero.klv2 racks.klv2; do
+          for f in CSW21_ab.wmp CSW21_ab.rit zero.klv2 racks.klv2; do
             test -s "data/lexica/$f" || { echo "magpie wrote no data/lexica/$f" >&2; exit 1; }
           done
           if ls data/lexica | grep -q '\.tmp$'; then

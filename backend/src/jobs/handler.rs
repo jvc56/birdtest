@@ -92,9 +92,10 @@ pub struct PlayerSpec {
     /// full rack on NWL23's leaves instead. This is the same name the server
     /// pinned a hash for in `expected_data.derived`.
     pub rit_name: Option<String>,
-    /// Whether the player loads the word info table for its lexicon. Named
-    /// for the lexicon, as MAGPIE's load finds it: it is built from the
-    /// `.kwg` alone, so unlike a rack info table it needs no name of its own.
+    /// Retired, and always `false` whatever the player config stores: MAGPIE
+    /// is dropping the word info table, and the server pins none. The key is
+    /// still sent because older MAGPIE clients read it (absent also means
+    /// false to them); a newer one accepts and ignores it.
     pub use_wit: bool,
     pub min_play_iterations: Option<i32>,
     pub threshold: Option<String>,
@@ -146,7 +147,7 @@ impl From<NamedPlayerConfig> for PlayerSpec {
             rit_name: c
                 .use_rit
                 .then(|| crate::derived::rack_info_table_name(&lexicon, &leaves)),
-            use_wit: c.use_wit,
+            use_wit: false,
             min_play_iterations: c.min_play_iterations,
             threshold: c.threshold,
             sampling_rule: c.sampling_rule,
@@ -665,6 +666,48 @@ mod tests {
     /// (`contract-fixtures/assignment-game-pairs.json`).
     fn game_pairs_request() -> Value {
         task_request(include_str!("../../../contract-fixtures/assignment-game-pairs.json"))
+    }
+
+    /// The word info table is retired: a player config that has `use_wit`
+    /// stored is still sent to a worker with `"use_wit": false` -- the key
+    /// kept, for the MAGPIE clients that read it -- while the settings that
+    /// are live go through as stored.
+    #[test]
+    fn a_stored_use_wit_is_sent_to_a_worker_as_false() {
+        let stored = |use_wit: bool| -> crate::models::job::PlayerConfig {
+            serde_json::from_value(json!({
+                "id": uuid::Uuid::nil(), "name": "p", "recorder_type": "best",
+                "sort_strategy": "equity", "kwg_id": uuid::Uuid::nil(),
+                "klv_id": uuid::Uuid::nil(), "winpct_id": null, "cloned_from_id": null,
+                "max_iterations": null, "num_plies": 0, "num_plies_recorded": 2,
+                "num_plays": 100, "num_plays_recorded": 10, "stopping_pct": null,
+                "use_inference": null, "time_limit_secs": null, "movegens_per_move": null,
+                "use_wordmap": true, "use_rit": true, "use_wit": use_wit,
+                "min_play_iterations": null, "threshold": null, "sampling_rule": null,
+                "inference_margin": null, "utility_w_winpct": null, "utility_w_spread": null,
+                "utility_spread_scale": null, "movegen_margin": 5.0, "endgame_plies": 0,
+                "peg_max_bag": 0, "peg_stage_top_k": null, "peg_scenario_stride": null,
+                "peg_opp_model": null, "peg_nested": null, "peg_nested_cand_caps": null,
+                "peg_nested_max_depth": null, "peg_nested_strides": null,
+                "created_by": null, "created_at": "2026-11-28T00:00:00Z",
+            }))
+            .unwrap()
+        };
+        for use_wit in [true, false] {
+            let config = stored(use_wit);
+            assert_eq!(config.use_wit, use_wit, "stored as given");
+            let spec = PlayerSpec::from(crate::models::job::NamedPlayerConfig {
+                config,
+                kwg_name: "NWL23".into(),
+                klv_name: "CSW21".into(),
+                winpct_name: None,
+            });
+            assert!(!spec.use_wit);
+            let sent = serde_json::to_value(&spec).unwrap();
+            assert_eq!(sent["use_wit"], json!(false), "the key is kept: {sent}");
+            assert_eq!(sent["use_wordmap"], json!(true), "{sent}");
+            assert_eq!(sent["rit_name"], json!("NWL23.CSW21"), "{sent}");
+        }
     }
 
     fn seed_of(request: &TaskRequest) -> u64 {

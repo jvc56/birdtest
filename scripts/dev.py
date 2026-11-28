@@ -315,7 +315,7 @@ DERIVED_CHECK_SECS = 15
 
 
 def queued_derived_files() -> Optional[int]:
-    """How many derived files (wordmaps, rack info tables, word info tables)
+    """How many derived files (wordmaps, rack info tables)
     are waiting to be built, or None when the stack's database cannot be
     asked."""
     result = subprocess.run(
@@ -338,7 +338,7 @@ def build_derived_files(args) -> None:
     if not queued:
         return
     log(f"building {queued} queued derived file(s) "
-        "(wordmaps, rack info tables, word info tables)")
+        "(wordmaps, rack info tables)")
     run = ["run", "--rm"]
     if args.rebuild:
         run.append("--build")
@@ -742,7 +742,7 @@ def build_parser() -> argparse.ArgumentParser:
     stack.add_argument("--build-threads", type=int,
                        default=int(os.environ.get("MAGPIE_THREADS") or os.cpu_count() or 1),
                        help="threads the server's derived-file builder (wordmaps, rack info "
-                            "tables, word info tables) gives MAGPIE (default: $MAGPIE_THREADS, "
+                            "tables) gives MAGPIE (default: $MAGPIE_THREADS, "
                             "or every core: %(default)s)")
     stack.add_argument("--hot-reload", action="store_true",
                        help="also run the Vite dev server (compose profile 'dev')")

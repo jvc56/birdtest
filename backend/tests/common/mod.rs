@@ -132,7 +132,9 @@ pub fn test_builders() -> birdtest::magpie::Builders {
         wmp_builder_version: 1,
         rit_builder_version: 1,
         klv_builder_version: 1,
-        wit_builder_version: 1,
+        // What the pinned MAGPIE still prints; nothing reads it (the word
+        // info table is retired).
+        wit_builder_version: Some(1),
     }
 }
 
