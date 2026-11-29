@@ -144,8 +144,12 @@ def magpie_version(ctx: "Context") -> str:
 
     MAGPIE prints a line about its tables at startup, so this takes the last
     line that parses.
+
+    The binary's path is resolved first: it is given relative to where the
+    script was started, and the command runs from the MAGPIE checkout.
     """
-    output = subprocess.run([str(ctx.args.magpie), "builders"], cwd=ctx.args.magpie_root,
+    output = subprocess.run([str(ctx.args.magpie.resolve()), "builders"],
+                            cwd=ctx.args.magpie_root,
                             capture_output=True, text=True, timeout=60).stdout
     for line in reversed(output.splitlines()):
         try:
