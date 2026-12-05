@@ -1177,3 +1177,180 @@ async fn a_jobs_magpie_floor_is_changed_on_its_own_in_any_state() {
     assert_eq!(status, "completed");
     assert_eq!(count(&db, changes).await, 2);
 }
+
+// --- A-ADMIN-33, A-ADMIN-34 ---------------------------------------------------
+
+/// A-ADMIN-33: a simming player states its rollout search (MAGPIE 0.1.6):
+/// the rollout finish, LAMC and RLAMC, off when it leaves them out and each
+/// search on with MAGPIE's defaults for what it leaves out -- LAMC's larger
+/// surrogate and RLAMC's smaller per-play minimum when RLAMC is on, as the
+/// CLI has them. A static player states none of them, and one that does is
+/// refused; a value MAGPIE's CLI would refuse is refused on its own field.
+#[tokio::test]
+async fn a_simmer_states_its_rollout_search_and_a_static_player_none() {
+    let db = TestDb::new().await;
+    let admin = Admin::new(&db).await;
+    let files = files(&db).await;
+    let winpct = db.input_data("winpct", "winpct_english").await;
+
+    let plain = created_config(&admin, simming_config("plain-sim", &files, Some(winpct))).await;
+    assert_eq!(plain["sim_finish"], json!(false), "{plain}");
+    assert_eq!(plain["lamc"], json!({ "enabled": false }), "{plain}");
+    assert_eq!(plain["rlamc"], json!({ "enabled": false }), "{plain}");
+    assert_eq!(plain["min_play_iterations"], json!(500), "{plain}");
+
+    let static_player = created_config(&admin, static_config("plain-static", &files)).await;
+    for key in ["sim_finish", "lamc", "rlamc"] {
+        assert_eq!(static_player[key], Value::Null, "{key}: {static_player}");
+    }
+
+    let mut body = simming_config("searcher", &files, Some(winpct));
+    body["sim_finish"] = json!(true);
+    body["lamc"] = json!({ "enabled": true, "pool_size": 32, "features": ["score", "Equity"] });
+    body["rlamc"] = json!({ "enabled": true, "levels": [{ "search": "topk" }, {}] });
+    let searcher = created_config(&admin, body).await;
+    assert_eq!(searcher["sim_finish"], json!(true));
+    let lamc = &searcher["lamc"];
+    assert_eq!(lamc["pool_size"], json!(32), "{lamc}");
+    assert_eq!(lamc["features"], json!(["score", "equity"]), "{lamc}");
+    assert_eq!((&lamc["max_rounds"], &lamc["max_evaluated"]), (&json!(24), &json!(256)), "{lamc}");
+    assert_eq!((&lamc["explore_share"], &lamc["refine"]), (&json!(0.3), &json!(true)), "{lamc}");
+    let rlamc = &searcher["rlamc"];
+    assert_eq!((&rlamc["depth"], &rlamc["pre_endgame"]), (&json!(2), &json!(true)), "{rlamc}");
+    assert_eq!(rlamc["levels"][0]["search"], json!("topk"), "{rlamc}");
+    assert_eq!(rlamc["levels"][1]["pool_size"], json!(8), "{rlamc}");
+    assert_eq!(searcher["min_play_iterations"], json!(50), "RLAMC's own minimum: {searcher}");
+    // The public read shows them as stored.
+    let (status, public) = admin.get(&format!("/api/player-configs/{}", searcher["id"].as_str().unwrap())).await;
+    assert_eq!(status, StatusCode::OK, "{public}");
+    assert_eq!((&public["lamc"], &public["rlamc"]), (lamc, rlamc), "{public}");
+
+    let refused = [
+        ("static-finish", json!({ "sim_finish": false }), true, "num_plies"),
+        ("static-lamc", json!({ "lamc": { "enabled": false } }), true, "num_plies"),
+        ("small-pool", json!({ "lamc": { "enabled": true, "pool_size": 1 } }), false, "lamc.pool_size"),
+        ("off-but-set", json!({ "lamc": { "enabled": false, "keep": 2 } }), false, "lamc.keep"),
+        ("greedy", json!({ "lamc": { "enabled": true, "explore_share": 0.96 } }), false, "lamc.explore_share"),
+        ("no-features", json!({ "lamc": { "enabled": true, "features": [] } }), false, "lamc.features"),
+        ("deep", json!({ "rlamc": { "enabled": true, "depth": 5 } }), false, "rlamc.depth"),
+        ("short", json!({ "rlamc": { "enabled": true, "depth": 2, "levels": [{}] } }), false, "rlamc.levels"),
+        ("far", json!({ "rlamc": { "enabled": true, "levels": [{ "horizon_plies": 17 }] } }), false, "rlamc.levels[0].horizon_plies"),
+        ("searchless", json!({ "rlamc": { "enabled": true, "levels": [{ "search": "bfs" }] } }), false, "rlamc.levels[0].search"),
+    ];
+    for (name, extra, statically, field) in refused {
+        let mut body = if statically { static_config(name, &files) } else { simming_config(name, &files, Some(winpct)) };
+        for (key, value) in extra.as_object().unwrap() {
+            body[key] = value.clone();
+        }
+        let (status, response) = admin.post("/api/admin/player-configs", body).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{name}: {response}");
+        assert_eq!(response["fields"][0]["field"], field, "{name}: {response}");
+    }
+}
+
+/// A-ADMIN-34: a job that plays any of MAGPIE 0.1.6's rollout settings -- a
+/// player's rollout finish, LAMC or RLAMC, or a games or pairs job's
+/// `autoplay_static_bag` above 0 -- needs MAGPIE 0.1.6: created on an older
+/// floor it is refused on `min_magpie_version`, naming what needs it, and its
+/// floor cannot be lowered past it later. One with all of them off keeps any
+/// floor. `autoplay_static_bag` is 0 unless the request says otherwise, 0 to
+/// 100, and refused on a job type that plays no games from the start. Its
+/// tasks carry the player's settings and the job's bag, and its settings show
+/// the bag.
+#[tokio::test]
+async fn a_job_playing_the_rollout_settings_needs_magpie_0_1_6() {
+    let db = TestDb::new().await;
+    let admin = Admin::new(&db).await;
+    let files = files(&db).await;
+    let winpct = db.input_data("winpct", "winpct_english").await;
+    let mut body = simming_config("lamc-sim", &files, Some(winpct));
+    body["lamc"] = json!({ "enabled": true });
+    // No derived files to wait for before the claim below.
+    body["use_wordmap"] = json!(false);
+    body["use_rit"] = json!(false);
+    let searcher = created_config(&admin, body).await;
+    let plain = created_config(&admin, static_config("plain", &files)).await;
+
+    let job = |player: &Value, extra: Value| {
+        let mut body = games_job_body(&files, &player["id"], &player["id"]);
+        for (key, value) in extra.as_object().unwrap() {
+            body[key] = value.clone();
+        }
+        body
+    };
+    for (player, extra, needle) in [
+        (&searcher, json!({ "min_magpie_version": "0.1.5" }), "lamc-sim's LAMC"),
+        (&searcher, json!({}), "lamc-sim's LAMC"),
+        (&plain, json!({ "autoplay_static_bag": 12 }), "autoplay_static_bag 12"),
+    ] {
+        let (status, refused) = admin.post("/api/admin/jobs", job(player, extra.clone())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{extra}: {refused}");
+        assert_eq!(refused["fields"][0]["field"], "min_magpie_version", "{refused}");
+        let why = refused["fields"][0]["message"].as_str().unwrap();
+        assert!(why.contains(needle) && why.contains("0.1.6"), "{why}");
+    }
+    for (extra, field) in [
+        (json!({ "autoplay_static_bag": 101, "min_magpie_version": "0.1.6" }), "autoplay_static_bag"),
+        (json!({ "autoplay_static_bag": -1, "min_magpie_version": "0.1.6" }), "autoplay_static_bag"),
+    ] {
+        let (status, refused) = admin.post("/api/admin/jobs", job(&plain, extra)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+        assert_eq!(refused["fields"][0]["field"], field, "{refused}");
+    }
+    let (status, refused) = admin
+        .post(
+            "/api/admin/jobs",
+            json!({
+                "job_type": "opening_rack", "variant": "classic", "letterdist_id": files.letterdist,
+                "layout_id": files.layout, "player_config_id": plain["id"], "autoplay_static_bag": 0,
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert_eq!(refused["fields"][0]["field"], "autoplay_static_bag", "{refused}");
+
+    // All off: any floor, and a bag of 0 unless asked.
+    let (status, created) = admin.post("/api/admin/jobs", job(&plain, json!({}))).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let plain_job = created["jobs"][0]["id"].as_str().unwrap().to_string();
+    let (_, config) = admin.get(&format!("/api/jobs/{plain_job}/config")).await;
+    assert_eq!(config["games"]["autoplay_static_bag"], json!(0), "{config}");
+
+    let (status, created) = admin
+        .post("/api/admin/jobs", job(&searcher, json!({ "min_magpie_version": "0.1.6", "autoplay_static_bag": 20 })))
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let lamc_job = created["jobs"][0]["id"].as_str().unwrap().to_string();
+    let (_, config) = admin.get(&format!("/api/jobs/{lamc_job}/config")).await;
+    assert_eq!(config["games"]["autoplay_static_bag"], json!(20), "{config}");
+    assert_eq!(config["players"][0]["lamc"]["pool_size"], json!(16), "{config}");
+
+    // Its floor stays at 0.1.6 or above; the plain job's goes anywhere.
+    let (status, refused) = admin
+        .patch(&format!("/api/admin/jobs/{lamc_job}/min-magpie-version"), json!({ "min_magpie_version": "0.1.5" }))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert_eq!(refused["fields"][0]["field"], "min_magpie_version", "{refused}");
+    let (status, raised) = admin
+        .patch(&format!("/api/admin/jobs/{lamc_job}/min-magpie-version"), json!({ "min_magpie_version": "0.2.0" }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{raised}");
+    let (status, lowered) = admin
+        .patch(&format!("/api/admin/jobs/{plain_job}/min-magpie-version"), json!({ "min_magpie_version": "0.1.0" }))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{lowered}");
+
+    let (status, body) =
+        admin.put("/api/admin/jobs/allocations", json!({ "allocations": [{ "job_id": lamc_job, "allocation": 50 }] })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, assignment) = claim(&admin.app, &[], "0.2.0", &[]).await;
+    assert_eq!(status, StatusCode::OK, "{assignment}");
+    let request = &assignment["task_request"];
+    assert_eq!(request["autoplay_static_bag"], json!(20), "{request}");
+    for seat in ["player1", "player2"] {
+        assert_eq!(request[seat]["sim_finish"], json!(false), "{request}");
+        assert_eq!(request[seat]["lamc"]["enabled"], json!(true), "{request}");
+        assert_eq!(request[seat]["lamc"]["max_evaluated"], json!(128), "{request}");
+        assert_eq!(request[seat]["rlamc"], json!({ "enabled": false }), "{request}");
+    }
+}

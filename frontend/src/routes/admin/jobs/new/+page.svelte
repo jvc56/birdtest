@@ -13,6 +13,12 @@
   } from '$lib/consensus';
   import { confidenceProblem as checkConfidence } from '$lib/matchTest';
   import { matchups as matchupsOf, matchupsAllowed, matchupSummary } from '$lib/roundRobin';
+  import {
+    MAX_AUTOPLAY_STATIC_BAG,
+    ROLLOUT_MIN_MAGPIE,
+    belowRolloutFloor,
+    rolloutFloorReason
+  } from '$lib/rolloutSearch';
 
   let configs: PlayerConfig[] = [];
   let files: InputData[] = [];
@@ -85,6 +91,10 @@
   // simulates: intra-game parallelism (`igp`), all of them on one game's
   // simulation, is the default.
   let threadingMode: 'igp' | 'pgp' = 'igp';
+  // A games or pairs job's static opening (-apstaticbag): until the bag holds
+  // this many tiles or fewer, both players play the top static-equity play.
+  // 0 is never.
+  let autoplayStaticBag = 0;
   let numIterations = 10000;
   // One occurrence target per generation, as MAGPIE's `leavegen` takes them:
   // the list's length is how many generations the job runs.
@@ -134,6 +144,29 @@
     }
   }
   $: if (jobType === 'opening_rack' && !selectedStatic) raiseFloorFor(maxResults);
+  // A job that plays any of MAGPIE 0.1.6's rollout settings -- a player's
+  // rollout finish, LAMC or RLAMC, or a static opening -- needs that build: an
+  // older one plays without them. Its floor is raised to match when it is
+  // older, once per change of what needs it, so a floor typed afterwards
+  // stands (and the server refuses one too old).
+  $: rolloutReason =
+    jobType === 'leave_generation'
+      ? null
+      : rolloutFloorReason(
+          roundRobin ? players : selectedConfig ? [selectedConfig] : [],
+          roundRobin ? autoplayStaticBag || 0 : 0
+        );
+  let raisedFor: string | null = null;
+  $: if (rolloutReason !== raisedFor) {
+    raisedFor = rolloutReason;
+    if (rolloutReason && minMagpieVersion && belowRolloutFloor(minMagpieVersion)) {
+      minMagpieVersion = ROLLOUT_MIN_MAGPIE;
+    }
+  }
+  $: rolloutFloorProblem =
+    rolloutReason && /^\d+\.\d+(\.\d+)?$/.test(minMagpieVersion.trim()) && belowRolloutFloor(minMagpieVersion)
+      ? `This job plays ${rolloutReason}, which needs MAGPIE ${ROLLOUT_MIN_MAGPIE} or later: set Oldest MAGPIE to at least that.`
+      : null;
   $: confidenceProblem =
     (jobType === 'games' || jobType === 'game_pairs') && testEnabled
       ? checkConfidence(confidencePct)
@@ -209,7 +242,8 @@
           games_per_batch: batchSize, max_games: maxUnits, ...test,
           ...(testEnabled ? { min_games: minUnits } : {}),
           capture_positions: capturePositions,
-          threading_mode: threadingMode
+          threading_mode: threadingMode,
+          autoplay_static_bag: autoplayStaticBag
         };
       case 'game_pairs':
         return {
@@ -219,7 +253,8 @@
           ...(testEnabled ? { min_pairs: minUnits } : {}),
           capture_positions: capturePositions,
           capture_first_divergence: capturePositions && captureFirstDivergence,
-          threading_mode: threadingMode
+          threading_mode: threadingMode,
+          autoplay_static_bag: autoplayStaticBag
         };
       case 'leave_generation':
         return {
@@ -260,6 +295,11 @@
     }
     if (confidenceProblem) {
       error = `Confidence %: ${confidenceProblem}`;
+      fromSubmit = true;
+      return;
+    }
+    if (rolloutFloorProblem) {
+      error = `Oldest MAGPIE: ${rolloutFloorProblem}`;
       fromSubmit = true;
       return;
     }
@@ -338,7 +378,9 @@
       <p class="mt-1 text-xs text-muted-foreground">
         Server-wide floor: {serverFloor || '—'}. Workers below this are never offered the job;
         raise it per job when the work needs a newer MAGPIE.
+        {#if rolloutReason}This job plays {rolloutReason}, which needs {ROLLOUT_MIN_MAGPIE} or later.{/if}
       </p>
+      {#if rolloutFloorProblem}<p class="field-error">{rolloutFloorProblem}</p>{/if}
     </div>
     <div>
       <label class="label" for="max-task-seconds">Task Time Limit (Seconds)</label>
@@ -662,6 +704,25 @@
         Intra-game parallelism gives all of a task's threads to one game's simulation, which makes a
         simulation bounded by iterations reproducible; per-game parallelism plays games in parallel,
         a thread each. It only matters when a player simulates.
+      </p>
+    </div>
+    <div>
+      <label class="label" for="staticbag">Static Opening Until Bag (-apstaticbag)</label>
+      <input
+        id="staticbag"
+        type="number"
+        min="0"
+        max={MAX_AUTOPLAY_STATIC_BAG}
+        step="1"
+        required
+        class="input"
+        bind:value={autoplayStaticBag}
+      />
+      <p class="mt-1 text-xs text-muted-foreground">
+        Until the bag holds this many tiles or fewer, both players play the top play by static
+        equity, so {jobType === 'game_pairs' ? "a pair's two games reach" : 'every game reaches'} a
+        late position before the players' own choices matter. 0 is never. Above 0 the job needs
+        MAGPIE {ROLLOUT_MIN_MAGPIE} or later.
       </p>
     </div>
   {:else}

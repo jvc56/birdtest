@@ -6,6 +6,8 @@
  * which every state-mutating request needs and no read does.
  */
 
+import type { Lamc, Rlamc } from '$lib/rolloutSearch';
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -568,6 +570,14 @@ export interface PlayerConfig {
   peg_nested_cand_caps: number[] | null;
   peg_nested_max_depth: number | null;
   peg_nested_strides: number[] | null;
+  /**
+   * How a simmer's rollouts choose their plays (MAGPIE 0.1.6): null for a
+   * static player; for a simmer each search is `{ enabled: false }` or on
+   * with every setting.
+   */
+  sim_finish: boolean | null;
+  lamc: Lamc | null;
+  rlamc: Rlamc | null;
   created_at: string;
 }
 

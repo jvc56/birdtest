@@ -81,3 +81,107 @@ pub const PEG_NESTED_STRIDES: [i32; 4] = [1, 1, 5, 7];
 pub const BINGO_BONUS: i32 = 50;
 /// `-cutoff` (`CONFIG_DEFAULT_USER_CUTOFF`).
 pub const SIM_CUTOFF: f64 = 0.005;
+
+// Rollout search: the rollout finish, LAMC and RLAMC (MAGPIE 0.1.6). Stated
+// for a simming player only, like the simulation settings. Off unless a config
+// asks for one; when it does, a setting it leaves out takes these, MAGPIE's
+// own CLI defaults on `main`.
+
+/// `-sfinish1`/`-sfinish2`. Off, although MAGPIE's CLI has it on
+/// (`config_set_lamc_defaults`): every config before 0.1.6 played with it off,
+/// since `contribute` forced it off, and a new one plays the same unless it
+/// asks for the finish.
+pub const SIM_FINISH: bool = false;
+
+// LAMC (`-lamc1`/`-lamc2`): `LAMC_DEFAULT_*` in `src/def/lamc_defs.h`, as
+// `lamc_args_set_defaults` in `src/ent/lamc_args.h` sets them.
+
+/// `-lamcpool` (`LAMC_DEFAULT_POOL_SIZE`).
+pub const LAMC_POOL_SIZE: i32 = 16;
+/// `-lamckeep` (`LAMC_DEFAULT_KEEP`).
+pub const LAMC_KEEP: i32 = 4;
+/// `-lamcseed` (`LAMC_DEFAULT_SEED_PLAYS`).
+pub const LAMC_SEED_PLAYS: i32 = 12;
+/// `-lamcshallow` (`LAMC_DEFAULT_SHALLOW_SAMPLES`).
+pub const LAMC_SHALLOW_SAMPLES: i32 = 4;
+/// `-lamcrounds` (`LAMC_DEFAULT_MAX_ROUNDS`), or with RLAMC on
+/// [`RLAMC_LAMC_MAX_ROUNDS`].
+pub const LAMC_MAX_ROUNDS: i32 = 12;
+/// `-lamcstable` (`LAMC_DEFAULT_STABLE_ROUNDS`).
+pub const LAMC_STABLE_ROUNDS: i32 = 3;
+/// `-lamcexplore` (`LAMC_DEFAULT_EXPLORE_SHARE`).
+pub const LAMC_EXPLORE_SHARE: f64 = 0.3;
+/// `-lamcuniverse` (`LAMC_DEFAULT_MAX_UNIVERSE`, which is `LAMC_MAX_UNIVERSE`:
+/// every play).
+pub const LAMC_MAX_UNIVERSE: i32 = 100_000;
+/// `-lamcevaluated` (`LAMC_DEFAULT_MAX_EVALUATED`), or with RLAMC on
+/// [`RLAMC_LAMC_MAX_EVALUATED`].
+pub const LAMC_MAX_EVALUATED: i32 = 128;
+/// `-lamcmaxbag` (`LAMC_DEFAULT_MAX_BAG`, which is `LAMC_MAX_BAG`: any bag).
+pub const LAMC_MAX_BAG: i32 = 1000;
+/// `-lamcfinal`: 0 hands the sim as many plays as it would simulate without
+/// LAMC (`lamc_args_set_defaults`).
+pub const LAMC_NUM_FINALISTS: i32 = 0;
+/// `-lamcfinalstatic` (`LAMC_DEFAULT_STATIC_FINALISTS`).
+pub const LAMC_STATIC_FINALISTS: i32 = 10;
+/// `-lamcrefine` (`lamc_args_set_defaults`).
+pub const LAMC_REFINE: bool = true;
+/// `-lamctwins` (`lamc_args_set_defaults`).
+pub const LAMC_SKIP_TWINS: bool = true;
+/// `-lamclength` (`LAMC_DEFAULT_LENGTH_SCALE`).
+pub const LAMC_LENGTH_SCALE: f64 = 1.5;
+/// `-lamcbeta` (`LAMC_DEFAULT_UCB_BETA`).
+pub const LAMC_UCB_BETA: f64 = 1.0;
+/// `-lamcfeatures`: `PLAY_FEATURE_DEFAULT_SET` in
+/// `src/def/play_feature_defs.h`, by the names `play_feature_get_name` gives
+/// them in `src/impl/play_feature_registry.c`.
+pub const LAMC_FEATURES: [&str; 10] = [
+    "score", "leave", "tiles", "type", "bagafter", "leaveshape", "location", "direction",
+    "premium", "perimeter",
+];
+/// What the CLI's `-lamcrounds` and `-lamcevaluated` are, unless set, for a
+/// player with RLAMC on (`RLAMC_DEFAULT_LAMC_MAX_ROUNDS`,
+/// `RLAMC_DEFAULT_LAMC_MAX_EVALUATED` in `src/ent/rlamc_args.h`). A request
+/// states both, so `contribute` never applies these: birdtest writes them in.
+pub const RLAMC_LAMC_MAX_ROUNDS: i32 = 24;
+pub const RLAMC_LAMC_MAX_EVALUATED: i32 = 256;
+
+// RLAMC (`-rlamc1`/`-rlamc2`): `rlamc_args_set_defaults` and
+// `rlamc_settings_set_defaults` in `src/ent/rlamc_args.h`.
+
+/// `-rlamcdepth`: one level of search.
+pub const RLAMC_DEPTH: i32 = 1;
+/// `-rlamcpeg`, which only the first level reads.
+pub const RLAMC_PRE_ENDGAME: bool = true;
+/// `-rlamcplies` (`RLAMC_DEFAULT_LAST_PLY`).
+pub const RLAMC_LAST_PLY: i32 = 1;
+/// `-rlamck` (`RLAMC_DEFAULT_CANDIDATES`).
+pub const RLAMC_NUM_CANDIDATES: i32 = 6;
+/// `-rlamcsamples` (`RLAMC_DEFAULT_SAMPLES`).
+pub const RLAMC_NUM_SAMPLES: i32 = 4;
+/// `-rlamchorizon` (`RLAMC_DEFAULT_PLIES`).
+pub const RLAMC_HORIZON_PLIES: i32 = 5;
+/// `-rlamcmargin` (`RLAMC_DEFAULT_MARGIN`), in points.
+pub const RLAMC_MARGIN: i32 = 30;
+/// `-rlamccache`.
+pub const RLAMC_DECISION_CACHE: bool = true;
+/// `-rlamcsearch`: a LAMC search (`lamc_search` true).
+pub const RLAMC_SEARCH: &str = "lamc";
+/// `-rlamcpool` (`RLAMC_DEFAULT_POOL_SIZE`).
+pub const RLAMC_POOL_SIZE: i32 = 8;
+/// `-rlamcrounds` (`RLAMC_DEFAULT_ROUNDS`).
+pub const RLAMC_ROUNDS: i32 = 3;
+/// `-rlamcfinish`: the finish on (`skip_finish` false).
+pub const RLAMC_FINISH: bool = true;
+/// What the CLI's `-mi` is, unless set, for a player with RLAMC on
+/// (`RLAMC_DEFAULT_SIM_MIN_PLAY_ITERATIONS`): birdtest writes it in for a
+/// config with RLAMC on that leaves `min_play_iterations` out. Its time limit
+/// (`RLAMC_DEFAULT_SIM_TIME_LIMIT_SECONDS`, 180) has no counterpart: a
+/// simmer's `time_limit_secs` is always 0 here, so that results do not
+/// depend on a contributor's hardware.
+pub const RLAMC_MIN_PLAY_ITERATIONS: i32 = 50;
+
+// Run-wide, on a games or game-pairs job.
+
+/// `-apstaticbag`: 0, never (`config_contribute_reset_shared_settings`).
+pub const AUTOPLAY_STATIC_BAG: i32 = 0;

@@ -327,6 +327,12 @@ async fn a_staged_import_writes_its_diff_and_no_input_data() {
 /// `known` and not inserted again; a known path with different bytes is
 /// reported `collision` and inserted as the new row it is. The import says
 /// which was which, and the confirmation how many it inserted.
+///
+/// A known row that names no object -- a win% model imported before the
+/// server stored them -- names it once the import has run, confirmed or not:
+/// the bytes are the row's by digest and are in the store by then. So does a
+/// row of the same role and bytes under another path, which a tarball rebuilt
+/// in place and renaming its files leaves behind.
 #[tokio::test]
 async fn confirming_inserts_what_is_new_and_reports_what_was_already_there() {
     let db = TestDb::new().await;
@@ -338,6 +344,16 @@ async fn confirming_inserts_what_is_new_and_reports_what_was_already_there() {
     let known: Uuid = sqlx::query_scalar(
         "INSERT INTO input_data (path, role, name, sha256, bytes, tarball_date)
          VALUES ('strategy/winpct.csv', 'winpct', 'winpct', $1, 300, '20240101') RETURNING id",
+    )
+    .bind(sha(&fixture_file("strategy/winpct.csv")))
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    // The same bytes under the name an older tarball gave them.
+    let renamed: Uuid = sqlx::query_scalar(
+        "INSERT INTO input_data (path, role, name, sha256, bytes, tarball_date)
+         VALUES ('strategy/winpct_old.csv', 'winpct', 'winpct_old', $1, 300, '20231231')
+         RETURNING id",
     )
     .bind(sha(&fixture_file("strategy/winpct.csv")))
     .fetch_one(&db.pool)
@@ -374,6 +390,30 @@ async fn confirming_inserts_what_is_new_and_reports_what_was_already_there() {
         ])
     );
 
+    let winpct_bytes = fixture_file("strategy/winpct.csv");
+    let backfilled: Option<String> =
+        sqlx::query_scalar("SELECT object_key FROM input_data WHERE id = $1")
+            .bind(known)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    let renamed_key: Option<String> =
+        sqlx::query_scalar("SELECT object_key FROM input_data WHERE id = $1")
+            .bind(renamed)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(renamed_key, backfilled, "the same bytes under an older name gain the same object");
+    assert_eq!(
+        backfilled,
+        Some(format!("inputs/{}", sha(&winpct_bytes))),
+        "a known row gains its object before anything is confirmed"
+    );
+    assert_eq!(
+        state.artifacts.get(backfilled.as_deref().unwrap()).await.unwrap(),
+        winpct_bytes
+    );
+
     let (status, confirmed) = admin.confirm(import).await;
     assert_eq!(status, StatusCode::OK, "{confirmed}");
     assert_eq!(confirmed, json!({ "inserted": 4 }), "three new and one collision");
@@ -384,7 +424,7 @@ async fn confirming_inserts_what_is_new_and_reports_what_was_already_there() {
     .fetch_all(&db.pool)
     .await
     .unwrap();
-    assert_eq!(rows.len(), 6, "{rows:?}");
+    assert_eq!(rows.len(), 7, "{rows:?}");
     let by_path = |path: &str| rows.iter().filter(|r| r.1 == path).collect::<Vec<_>>();
     let winpct = by_path("strategy/winpct.csv");
     assert_eq!(winpct.len(), 1, "a known file is not inserted twice");
@@ -393,7 +433,7 @@ async fn confirming_inserts_what_is_new_and_reports_what_was_already_there() {
     assert_eq!(english.len(), 2, "a collision is a new row beside the old one");
     assert_eq!(english[0].0, older);
     assert_eq!(english[1].2, sha(TESTDIST));
-    for row in rows.iter().filter(|r| r.0 != known && r.0 != older) {
+    for row in rows.iter().filter(|r| r.0 != known && r.0 != older && r.0 != renamed) {
         assert_eq!((row.3.as_str(), row.4), (DATE, Some(admin.id)), "{row:?}");
     }
     assert_eq!(import_state_row(&db, import).await.0, "confirmed");
@@ -455,9 +495,9 @@ async fn only_server_read_roles_keep_their_bytes_and_the_schema_insists() {
     assert!(definition.contains("content IS NOT NULL"), "{definition}");
 }
 
-/// I-INPUT-8: `kwg` and `klv` rows carry an `object_key` -- the digest -- and
-/// their bytes are in the object store under it; `winpct`, `letterdist` and
-/// `layout` rows carry none, and nothing else is uploaded. Re-importing a
+/// I-INPUT-8: `kwg`, `klv` and `winpct` rows carry an `object_key` -- the
+/// digest -- and their bytes are in the object store under it; `letterdist`
+/// and `layout` rows carry none, and nothing else is uploaded. Re-importing a
 /// tarball whose lexica have not changed uploads nothing: the objects are
 /// found by key and left as they are.
 #[tokio::test]
@@ -477,7 +517,7 @@ async fn lexica_and_leaves_are_stored_once_by_digest() {
     let mut stored = Vec::new();
     for (path, role, key) in rows {
         match role.as_str() {
-            "kwg" | "klv" => {
+            "kwg" | "klv" | "winpct" => {
                 let key = key.unwrap_or_else(|| panic!("{path} names its object"));
                 assert_eq!(key, format!("inputs/{}", sha(&fixture_file(&path))), "{path}");
                 assert_eq!(state.artifacts.get(&key).await.unwrap(), fixture_file(&path), "{path}");
@@ -489,7 +529,7 @@ async fn lexica_and_leaves_are_stored_once_by_digest() {
     stored.sort();
     let mut keys = bucket.keys().await;
     keys.sort();
-    assert_eq!(keys, stored, "only the lexicon and its leaves were uploaded");
+    assert_eq!(keys, stored, "only the lexicon, its leaves and the win% model were uploaded");
 
     // Marks the stored objects, then imports the same lexica again: an upload
     // would replace the marks.

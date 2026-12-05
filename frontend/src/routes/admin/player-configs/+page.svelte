@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { api, type InputData, type PlayerConfig } from '$lib/api';
+  import { rolloutSummary } from '$lib/rolloutSearch';
 
   let configs: PlayerConfig[] = [];
   let files: InputData[] = [];
@@ -53,7 +54,7 @@
     <thead>
       <tr>
         <th>Name</th><th>Recorder</th><th>Sort</th><th>Lexicon</th><th>Leaves</th>
-        <th>Win%</th><th class="text-right">Iterations</th><th class="text-right">Plies</th><th></th>
+        <th>Win%</th><th class="text-right">Iterations</th><th class="text-right">Plies</th><th>Rollouts</th><th></th>
       </tr>
     </thead>
     <tbody>
@@ -67,13 +68,15 @@
           <td>{fileName(config.winpct_id)}</td>
           <td class="text-right tabular-nums">{config.max_iterations ?? '—'}</td>
           <td class="text-right tabular-nums">{config.num_plies ?? '—'}</td>
+          <!-- The rollout finish, LAMC and RLAMC: every setting is on the player's page. -->
+          <td>{config.num_plies > 0 ? rolloutSummary(config) || 'plain' : '—'}</td>
           <td class="text-right">
             <button class="btn-destructive" on:click={() => remove(config)}>Delete</button>
           </td>
         </tr>
         {#if config.cloned_from_id}
           <tr>
-            <td colspan="9" class="text-xs text-muted-foreground">
+            <td colspan="10" class="text-xs text-muted-foreground">
               Cloned from {byConfigId.get(config.cloned_from_id)?.name ?? 'a deleted player'} —
               ratings restart on new data, because they are only comparable
               between players that ran on identical files.
@@ -81,7 +84,7 @@
           </tr>
         {/if}
       {:else}
-        <tr><td colspan="9" class="text-muted-foreground">No players yet.</td></tr>
+        <tr><td colspan="10" class="text-muted-foreground">No players yet.</td></tr>
       {/each}
     </tbody>
   </table>

@@ -18,7 +18,7 @@ const base: PlayerSettings = {
   sampling_rule: null, inference_margin: null, utility_w_winpct: null, utility_w_spread: null,
   utility_spread_scale: null, movegen_margin: 0, endgame_plies: 0, peg_max_bag: 0, peg_stage_top_k: null,
   peg_scenario_stride: null, peg_opp_model: null, peg_nested: null, peg_nested_cand_caps: null,
-  peg_nested_max_depth: null, peg_nested_strides: null
+  peg_nested_max_depth: null, peg_nested_strides: null, sim_finish: null, lamc: null, rlamc: null
 };
 // They differ in a key row (Sorted By) and in one only "All settings" lists (Rack Info Table),
 // and in the retired use_wit, which is not a setting any more and is never listed.

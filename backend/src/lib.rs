@@ -24,6 +24,7 @@ pub mod magpie_defaults;
 pub mod models;
 pub mod ratelimit;
 pub mod ratings;
+pub mod rollout_search;
 pub mod routes;
 pub mod scheduler;
 pub mod sse;

@@ -11,7 +11,7 @@ const staticPlayer: PlayerSettings = {
   utility_w_winpct: null, utility_w_spread: null, utility_spread_scale: null, movegen_margin: 5,
   endgame_plies: 0, peg_max_bag: 0, peg_stage_top_k: null, peg_scenario_stride: null,
   peg_opp_model: null, peg_nested: null, peg_nested_cand_caps: null, peg_nested_max_depth: null,
-  peg_nested_strides: null
+  peg_nested_strides: null, sim_finish: null, lamc: null, rlamc: null
 };
 const solvingPlayer: PlayerSettings = {
   ...staticPlayer, role: 'player 2', id: 'p3', name: 'solver-NWL23',
@@ -23,7 +23,8 @@ const simPlayer: PlayerSettings = {
   ...staticPlayer, role: 'player 2', id: 'p2', name: 'simmer-NWL23-4ply', win_pct: 'winpct',
   num_plies: 4, max_iterations: 1000, stopping_pct: 99, use_inference: true,
   time_limit_secs: 30, min_play_iterations: 100, threshold: 'gk16', sampling_rule: 'round_robin',
-  inference_margin: 0, utility_w_winpct: 1, utility_w_spread: 0, utility_spread_scale: 1
+  inference_margin: 0, utility_w_winpct: 1, utility_w_spread: 0, utility_spread_scale: 1,
+  sim_finish: false, lamc: { enabled: false }, rlamc: { enabled: false }
 };
 const config: JobConfig = {
   job: {
@@ -34,7 +35,7 @@ const config: JobConfig = {
   games: {
     unit: 'pair', per_batch: 1, test_enabled: true, min_units: 100, max_units: 5000,
     confidence_pct: 95, capture_positions: false,
-    capture_first_divergence: false, threading_mode: 'igp'
+    capture_first_divergence: false, threading_mode: 'igp', autoplay_static_bag: 0
   },
   players: [staticPlayer, simPlayer]
 };
@@ -87,7 +88,7 @@ describe('F-SET-1 job settings', () => {
     const rows = jobSettings(config);
     expect(labels(rows)).toEqual([
       'Type', 'Variant', 'Letter Distribution', 'Board', 'Bingo Bonus', 'Maximum Pairs',
-      'Significance Test', 'Position Recorder', 'Sim Cutoff', 'Threading', 'Minimum Pairs',
+      'Significance Test', 'Position Recorder', 'Sim Cutoff', 'Threading', 'Static Opening', 'Minimum Pairs',
       'Pairs Per Task', 'Task Time Limit', 'Oldest MAGPIE'
     ]);
     // The job's own limit, in its units and the seconds it was set in.
@@ -238,7 +239,8 @@ describe('F-SET-1 job settings', () => {
       ...KEY_LABELS, 'Win % Model', 'Maximum Total Iterations', 'Movegens per Move', 'Stopping %', 'Moves Recorded',
       'Plies Recorded', 'Minimum Iterations per Play', 'Stopping Threshold Rule', 'Sampling Rule',
       'Inference Margin', 'Win % Utility Weight', 'Spread Utility Weight', 'Spread Utility Scale',
-      'Time Limit (Seconds)', 'Movegen Margin', ...SOLVER_LABELS.slice(2), 'Wordmap', 'Rack Info Table'
+      'Time Limit (Seconds)', 'Rollout Finish', 'LAMC', 'RLAMC', 'Movegen Margin', ...SOLVER_LABELS.slice(2),
+      'Wordmap', 'Rack Info Table'
     ]);
     expect(labels(keySettings([simPlayer, solvingPlayer]))).toEqual(KEY_LABELS);
     // Every key row is a row of the full table too, or toggling would drop it.
@@ -316,5 +318,50 @@ describe('F-SET-1 job settings', () => {
     expect(keySettings([staticPlayer, solvingPlayer])).toContainEqual({
       id: 'pre_endgame', label: 'Uses Preendgame', values: ['no', 'yes (bag ≤ 2)'], differs: true
     });
+  });
+
+  it("shows a simmer's rollout search, each search's settings only where one is on, and a job's static opening", () => {
+    const searcher: PlayerSettings = {
+      ...simPlayer, id: 'p5', name: 'searcher', sim_finish: true,
+      lamc: {
+        enabled: true, pool_size: 16, keep: 4, seed_plays: 12, shallow_samples: 4, max_rounds: 24,
+        stable_rounds: 3, explore_share: 0.3, max_universe: 100000, max_evaluated: 256, max_bag: 1000,
+        num_finalists: 0, static_finalists: 10, refine: true, skip_twins: false, length_scale: 1.5,
+        ucb_beta: 1, features: ['score', 'leave']
+      },
+      rlamc: {
+        enabled: true, depth: 2, pre_endgame: true,
+        levels: [
+          { last_ply: 1, num_candidates: 6, num_samples: 4, horizon_plies: 5, margin: 30, decision_cache: true, search: 'lamc', pool_size: 8, rounds: 3, finish: true },
+          { last_ply: 0, num_candidates: 4, num_samples: 2, horizon_plies: 2, margin: 30, decision_cache: false, search: 'topk', pool_size: 8, rounds: 3, finish: false }
+        ]
+      }
+    };
+    expect(playerSummary(searcher)).toBe(
+      '4-ply sim, 1,000 iterations, stops at 99%, inference, LAMC, RLAMC depth 2, rollout finish'
+    );
+    const rows = playerRows([staticPlayer, simPlayer, searcher]);
+    expect(byLabel(rows, 'Rollout Finish').values).toEqual(['—', 'no', 'yes']);
+    expect(byLabel(rows, 'LAMC').values).toEqual(['—', 'no', 'yes']);
+    expect(byLabel(rows, 'LAMC Pool Size').values).toEqual(['—', '—', '16']);
+    expect(byLabel(rows, 'LAMC Skip Twins').values).toEqual(['—', '—', 'no']);
+    expect(byLabel(rows, 'LAMC Features').values).toEqual(['—', '—', 'score, leave']);
+    expect(byLabel(rows, 'RLAMC Depth').values).toEqual(['—', '—', '2']);
+    expect(byLabel(rows, 'RLAMC Search').values).toEqual(['—', '—', 'lamc, topk']);
+    expect(byLabel(rows, 'RLAMC Last Ply').values).toEqual(['—', '—', '1, 0']);
+    expect(byLabel(rows, 'RLAMC Finish').values).toEqual(['—', '—', 'yes, no']);
+    // Every one of MAGPIE's settings has a row: 14 numbers, 2 switches and
+    // the features of LAMC's; the depth, the pre-endgame and 10 per level of
+    // RLAMC's.
+    expect(labels(rows).filter((l) => l.startsWith('LAMC '))).toHaveLength(17);
+    expect(labels(rows).filter((l) => l.startsWith('RLAMC '))).toHaveLength(12);
+    // Without a player that has one on, a search's own rows are not listed.
+    expect(labels(playerRows([simPlayer])).some((l) => l.startsWith('LAMC ') || l.startsWith('RLAMC '))).toBe(false);
+    // The job's static opening.
+    const value = (autoplay_static_bag: number) =>
+      byLabel(jobSettings({ ...config, games: { ...config.games!, autoplay_static_bag } }), 'Static Opening').value;
+    expect(value(0)).toBe('no');
+    expect(value(20)).toBe('until bag ≤ 20');
+    expect(labels(jobSettings(opening))).not.toContain('Static Opening');
   });
 });
