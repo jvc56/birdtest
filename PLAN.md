@@ -2123,9 +2123,11 @@ is the first thing that breaks.
 5. Compare each `(path, sha256)` against `input_data`. Stage the result, keeping
    the bytes of every `letterdist` and `layout` entry, and the object key of
    every `kwg`, `klv` and `winpct` entry, so confirmation does not have to download again.
-   A row already known that names no object — a win% model imported before
-   they were stored — is given the key here, since its object is in the store
-   by now and is those bytes by digest; and every job's remembered template is
+   A row that names no object — a win% model imported before they were
+   stored — is given the key here if it has the same role and digest as a file
+   in this tarball, whatever its path, since its object is in the store by now
+   and is those bytes by digest. Not by path: MAGPIE-DATA rebuilds tarballs in
+   place and renames files between versions. And every job's remembered template is
    dropped (`JobTemplates::forget_all`), because whether a file can be fetched
    from the server is part of what a claim states. So importing a tarball
    again, with nothing new in it, is how older rows become fetchable.

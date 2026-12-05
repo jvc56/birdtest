@@ -1103,19 +1103,22 @@ async fn stage(
         // and it is these bytes by construction, so the row can name it. Done
         // here rather than at confirmation because an import with nothing new
         // is never confirmed, and that is exactly the import that backfills.
-        if known_exact {
-            if let Some(key) = file.object_key.as_deref() {
-                backfilled += sqlx::query(
-                    "UPDATE input_data SET object_key = $3
-                     WHERE path = $1 AND sha256 = $2 AND object_key IS NULL",
-                )
-                .bind(&file.path)
-                .bind(&file.sha256)
-                .bind(key)
-                .execute(&mut *tx)
-                .await?
-                .rows_affected();
-            }
+        //
+        // Matched by digest, not path: MAGPIE-DATA rebuilds tarballs in place
+        // and renames files between versions (`winpct.csv` in data-20251004
+        // is `winpct_english.csv` in data-20260925), and a row is owed its
+        // object by whichever tarball still carries its bytes, under any name.
+        if let Some(key) = file.object_key.as_deref() {
+            backfilled += sqlx::query(
+                "UPDATE input_data SET object_key = $3
+                 WHERE sha256 = $1 AND role = $2 AND object_key IS NULL",
+            )
+            .bind(&file.sha256)
+            .bind(&file.role)
+            .bind(key)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
         }
 
         let disposition = if known_exact {

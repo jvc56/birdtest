@@ -330,7 +330,9 @@ async fn a_staged_import_writes_its_diff_and_no_input_data() {
 ///
 /// A known row that names no object -- a win% model imported before the
 /// server stored them -- names it once the import has run, confirmed or not:
-/// the bytes are the row's by digest and are in the store by then.
+/// the bytes are the row's by digest and are in the store by then. So does a
+/// row of the same role and bytes under another path, which a tarball rebuilt
+/// in place and renaming its files leaves behind.
 #[tokio::test]
 async fn confirming_inserts_what_is_new_and_reports_what_was_already_there() {
     let db = TestDb::new().await;
@@ -342,6 +344,16 @@ async fn confirming_inserts_what_is_new_and_reports_what_was_already_there() {
     let known: Uuid = sqlx::query_scalar(
         "INSERT INTO input_data (path, role, name, sha256, bytes, tarball_date)
          VALUES ('strategy/winpct.csv', 'winpct', 'winpct', $1, 300, '20240101') RETURNING id",
+    )
+    .bind(sha(&fixture_file("strategy/winpct.csv")))
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    // The same bytes under the name an older tarball gave them.
+    let renamed: Uuid = sqlx::query_scalar(
+        "INSERT INTO input_data (path, role, name, sha256, bytes, tarball_date)
+         VALUES ('strategy/winpct_old.csv', 'winpct', 'winpct_old', $1, 300, '20231231')
+         RETURNING id",
     )
     .bind(sha(&fixture_file("strategy/winpct.csv")))
     .fetch_one(&db.pool)
@@ -385,6 +397,13 @@ async fn confirming_inserts_what_is_new_and_reports_what_was_already_there() {
             .fetch_one(&db.pool)
             .await
             .unwrap();
+    let renamed_key: Option<String> =
+        sqlx::query_scalar("SELECT object_key FROM input_data WHERE id = $1")
+            .bind(renamed)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(renamed_key, backfilled, "the same bytes under an older name gain the same object");
     assert_eq!(
         backfilled,
         Some(format!("inputs/{}", sha(&winpct_bytes))),
@@ -405,7 +424,7 @@ async fn confirming_inserts_what_is_new_and_reports_what_was_already_there() {
     .fetch_all(&db.pool)
     .await
     .unwrap();
-    assert_eq!(rows.len(), 6, "{rows:?}");
+    assert_eq!(rows.len(), 7, "{rows:?}");
     let by_path = |path: &str| rows.iter().filter(|r| r.1 == path).collect::<Vec<_>>();
     let winpct = by_path("strategy/winpct.csv");
     assert_eq!(winpct.len(), 1, "a known file is not inserted twice");
@@ -414,7 +433,7 @@ async fn confirming_inserts_what_is_new_and_reports_what_was_already_there() {
     assert_eq!(english.len(), 2, "a collision is a new row beside the old one");
     assert_eq!(english[0].0, older);
     assert_eq!(english[1].2, sha(TESTDIST));
-    for row in rows.iter().filter(|r| r.0 != known && r.0 != older) {
+    for row in rows.iter().filter(|r| r.0 != known && r.0 != older && r.0 != renamed) {
         assert_eq!((row.3.as_str(), row.4), (DATE, Some(admin.id)), "{row:?}");
     }
     assert_eq!(import_state_row(&db, import).await.0, "confirmed");

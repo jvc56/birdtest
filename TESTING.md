@@ -2612,7 +2612,7 @@ import can be watched) and a per-test MinIO bucket.
   the object store: the server builds wordmaps and rack info tables from the first two, and serves any of the three
   to a worker that lacks the pinned file (`A-WORKER-31`). The key is the digest, so re-importing a tarball
   whose files have not changed uploads nothing. A row already known that names no object — a win% model
-  imported before they were stored — names it once an import carrying the same bytes has run, confirmed or not
+  imported before they were stored — names it once an import carrying the same bytes under any path has run, confirmed or not
   (`input_data::confirming_inserts_what_is_new_and_reports_what_was_already_there`). *(Covered:
   `input_data::lexica_and_leaves_are_stored_once_by_digest`,
   `inputdata::tests::the_roles_a_build_or_a_worker_needs_go_to_the_object_store`.)*
