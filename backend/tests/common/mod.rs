@@ -132,7 +132,9 @@ pub fn test_builders() -> birdtest::magpie::Builders {
         wmp_builder_version: 1,
         rit_builder_version: 1,
         klv_builder_version: 1,
-        wit_builder_version: 1,
+        // What the pinned MAGPIE still prints; nothing reads it (the word
+        // info table is retired).
+        wit_builder_version: Some(1),
     }
 }
 
@@ -206,6 +208,7 @@ impl TestDb {
             heartbeat_timeout: Duration::from_secs(300),
             // Uncached: a test reads the stats a submission just changed.
             stats_cache: Duration::ZERO,
+            contributors_cache: Duration::ZERO,
             s3_bucket: "birdtest-test".into(),
             // Nothing in these tests touches the object store; an unroutable
             // endpoint makes an accidental call fail fast rather than reach AWS.

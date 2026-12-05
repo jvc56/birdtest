@@ -106,8 +106,8 @@ toolchain in the loop — that is a property of an assertion harness, not of a
 place you develop. Watching synthetic numbers move a dashboard tells you
 nothing about what your change did.
 
-**A job whose players ask for a wordmap, a rack info table or a word info
-table waits for the builder.** The server publishes the hash of a copy it built itself, and nothing
+**A job whose players ask for a wordmap or a rack info table waits for the
+builder.** The server publishes the hash of a copy it built itself, and nothing
 in the compose stack builds one on its own — production runs the builder as a
 scheduled task ([infra/derived.tf](infra/derived.tf)). `scripts/dev.py` runs
 it for you, after seeding and then whenever something is queued while it
@@ -169,7 +169,7 @@ The fresh database is seeded with:
 | `--threads` | 2 | Threads inside each contributor |
 | `--max-tasks` | 0 | Tasks each contributor runs before exiting; 0 runs until stopped |
 | `--idle-wait` | 5 | Seconds a contributor waits when there is no work |
-| `--build-threads` | `$MAGPIE_THREADS`, or every core | Threads the server's derived-file builder (wordmaps, rack info tables, word info tables) gives MAGPIE |
+| `--build-threads` | `$MAGPIE_THREADS`, or every core | Threads the server's derived-file builder (wordmaps, rack info tables) gives MAGPIE |
 | `--api-key` | anonymous | Contribute under an account instead of anonymously |
 | `--leavegen-job`, `--opening-rack-job`, `--games-job`, `--pairs-job`, `--sim-games-job`, `--sim-pairs-job` | none | The jobs to start with, which stack: see above. Each also comes as `<flag>-ab`, the same job on the two-letter `english_ab` data |
 | `--lexicon`, `--variant` | CSW24, classic | The lexicon of every job not on the `-ab` data, and of its players; the variant of every job (left unset, `seed.py`'s default, classic) |
@@ -327,15 +327,18 @@ MAGPIE's `data/`, or a link to it: MAGPIE loads its default board from
 `./data` before it reads anything else.) Settings never
 go on the command line, so an API
 key stays out of shell history and `ps` output. A job's players decide whether
-a wordmap (`.wmp`), a word info table (`.wit`) and a rack info table (`.rit`)
-are used -- all three are on by default, since they make game play much faster
+a wordmap (`.wmp`) and a rack info table (`.rit`)
+are used -- both are on by default, since they make game play much faster
 -- and each is a best attempt: a contributor short of disk or memory plays
 without the ones that do not fit (see [What it costs a
 contributor](#what-it-costs-a-contributor)). MAGPIE builds each from
-files it already has the first time a job asks (a wordmap or a word info table
+files it already has the first time a job asks (a wordmap
 in a couple of seconds, a rack info table in one to three minutes and about
 2.4 GB of memory, 1.9 GB on disk and in memory after), checks it against the
-hash the server published, and never transmits any of them. Workers sharing a data directory build each file once
+hash the server published, and never transmits either. (The word info table,
+`.wit`, is retired: MAGPIE measured no speedup from it and is dropping it. A
+player config's `use_wit` is still stored and returned but has no effect -- no
+job needs, builds or pins one, and every assignment says `use_wit: false`.) Workers sharing a data directory build each file once
 between them -- the others wait, saying so -- and map the table
 (`-ritmmap`, on unless `magpie contribute ... -ritmmap false`), so they share
 one copy of it in memory; see [MAGPIE on the server](#magpie-on-the-server). See
@@ -429,9 +432,9 @@ your checkout (mounted) locally. It uses it for two things, and only on the
 path where a worker's results are mixed into everyone else's — a wrong answer
 there passes every plausibility check and lands in a job's totals.
 
-1. **Wordmaps, rack info tables and word info tables are checked, not
-   trusted.** For every wordmap (`.wmp`), rack info table (`.rit`) and word
-   info table (`.wit`) a job needs, the server builds its own copy from the
+1. **Wordmaps and rack info tables are checked, not
+   trusted.** For every wordmap (`.wmp`) and rack info table (`.rit`) a job
+   needs, the server builds its own copy from the
    exact `.kwg` and `.klv2` bytes the job pins, keeps the
    SHA-256, and throws the file away. Workers build their own copy from inputs
    they have already verified and use it only if the hashes match.
@@ -465,7 +468,7 @@ Linux):
 |---|---|---|---|---|---|
 | `CSW24.wmp` (`convert dawg2wordmap`) | 2.4 s | 1.7 s | **yes** | 179 MB | 710 MB |
 | `CSW24.rit` (`convert klvwmp2rit`) | 169 s | 59 s | **yes** | 1.9 GB | 2.4 GB |
-| `CSW24.wit` (`convert kwg2wit`, MAGPIE `birdtest-contribute`, 2026-10) | — | 2.8 s at 2 threads | **yes** (`NWL23`, 1 and 4 threads) | 122 MB | 310 MB |
+| `CSW24.wit` (`convert kwg2wit`, MAGPIE `birdtest-contribute`, 2026-10; retired since, the server builds none) | — | 2.8 s at 2 threads | **yes** (`NWL23`, 1 and 4 threads) | 122 MB | 310 MB |
 
 | Comparison | `CSW21_ab.wmp` | `NWL23.wmp` | `CSW21_ab.rit` |
 |---|---|---|---|
@@ -495,16 +498,17 @@ compared" below.
    new to insert.
 2. **A job that needs a derived file queues a build** in `derived_data`: a
    wordmap for a `.kwg` when a player (or a leave job) uses one, a rack info
-   table for a `(.kwg, .klv2)` pair when a player uses one, and a word info
-   table for a `.kwg` when a player (or a leave job) uses one. Files are queued when the job
+   table for a `(.kwg, .klv2)` pair when a player uses one. (No word info
+   table, whatever a player's stored `use_wit`: it is retired. A
+   `derived_data` row of role `wit` left from before is inert -- no builder
+   takes it, no job waits for it, and Retry refuses it.) Files are queued when the job
    is created, when it is activated, and by the first claim that finds one with
    no row under the running binary's builder — which is what rebuilds
    everything after a deploy that bumps a builder version. Not at player-config
    creation: a config has no letter distribution until a job gives it one.
 3. **A builder task runs MAGPIE**: it writes the inputs and the job's letter
-   distribution into a scratch data directory, runs `convert dawg2wordmap`,
-   `convert klvwmp2rit` or `convert kwg2witv4` (`kwg2wit` on a MAGPIE from before #749, whose
-   `kwg2wit` writes the same version 4 bytes), records the hash, and deletes the directory (in a
+   distribution into a scratch data directory, runs `convert dawg2wordmap` or
+   `convert klvwmp2rit`, records the hash, and deletes the directory (in a
    `Drop`, deliberately blocking, so an early return cannot leak 1.9 GB).
 4. **Dispatch waits for the hash**, the same way a leave-generation job waits
    for its rack universe. `/admin/derived-data` shows what is waiting, what
@@ -558,8 +562,8 @@ compared" below.
   moves on leaves the job never pinned. That needed `klvwmp2rit` to take the
   KLV's and the wordmap's names separately — `convert klvwmp2rit <output> <ld>
   <klv_name> <wmp_name>`, both optional, so the CLI's `convert klvwmp2rit
-  CSW24` is unchanged. Wordmaps and word info tables depend only on the `.kwg`
-  and keep its name.
+  CSW24` is unchanged. A wordmap depends only on the `.kwg`
+  and keeps its name.
 - **The server runs a binary, not a library.** `libmagpie.so` exists, but its
   API is the CLI's command strings, and in-process MAGPIE would put a 2.4 GB
   build and any crash inside the web server.
@@ -585,7 +589,7 @@ compared" below.
 
 | Build | Where | Why |
 |---|---|---|
-| Wordmap (about 2 s, 710 MB peak), word info table (about 3 s, 310 MB peak, 122 MB file) and rack info table (1 to 3 min, 2.4 GB peak, 1.9 GB file) | the `birdtest-derived-builder` scheduled task ([infra/derived.tf](infra/derived.tf)): 4 vCPU, 8 GB, 30 GB of ephemeral storage, hourly (or at once by `scripts/build-derived-now.sh`), up to eight files a run under a lease | neither fits the web task's half a vCPU and 2 GB |
+| Wordmap (about 2 s, 710 MB peak) and rack info table (1 to 3 min, 2.4 GB peak, 1.9 GB file) | the `birdtest-derived-builder` scheduled task ([infra/derived.tf](infra/derived.tf)): 4 vCPU, 8 GB, 30 GB of ephemeral storage, hourly (or at once by `scripts/build-derived-now.sh`), up to eight files a run under a lease | neither fits the web task's half a vCPU and 2 GB |
 | A generation's KLV (`convert rackequity2klv`) | the web task, off the claim path | the same derivation the Rust port did in about 13 s for English; the transition already runs on its own task |
 | The generation-0 KLV (`createdata klv`) | the web task, at job creation | built from the letter distribution alone |
 
@@ -649,25 +653,25 @@ every one of the 431 leave values.
 ### What it costs a contributor
 
 - **Time, once per file and builder version:** about 2 s to build a wordmap and
-  0.8 s to hash it, about 3 s to build a word info table; one to three minutes and about 2.4 GB of memory to build a
+  0.8 s to hash it; one to three minutes and about 2.4 GB of memory to build a
   rack info table, and about 9 s to hash it. The heartbeat is already running,
   so a long build does not lose the claim.
 - **Memory:** a process that plays with a rack info table holds it — about
   1.9 GB for CSW24 — so several `magpie contribute` processes on one machine
   hold one copy each.
-- **Disk and memory, as much as there is (MAGPIE 0.1.3):** 179 MB per wordmap,
-  122 MB per word info table and 1.9 GB per `(.kwg, .klv2)` pair with a rack
+- **Disk and memory, as much as there is (MAGPIE 0.1.3):** 179 MB per wordmap
+  and 1.9 GB per `(.kwg, .klv2)` pair with a rack
   info table. The tables are a best attempt. Before a task, `magpie contribute`
   picks the tables it uses from those the task's players ask for, in the
-  order they speed it up -- wordmap, then word info table, then rack info
-  table, and never a rack info table or word info table without its
+  order they speed it up -- wordmap, then rack info
+  table, and never a rack info table without its
   wordmap -- keeping each that fits both:
   - the disk: free space on the data directory less `diskreserve` (GB,
     default 2, in `contribute.txt`), plus the tables it built earlier for
     other jobs, which it evicts least recently used first when it needs the
     room (only files its own manifest, `contribute_tables.txt`, lists);
   - the memory: `MemAvailable` less `memreserve` (GB, default 1), for the
-    build's peak (about 710 MB for a wordmap, 310 MB for a word info table,
+    build's peak (about 710 MB for a wordmap,
     2.4 GB for a rack info table) and for holding the table while it plays.
 
   It runs the task without the rest, says which and why, and lists them in
@@ -678,7 +682,9 @@ every one of the 431 leave values.
   slower; a static player plays the same moves, and a simming player equally
   valid games that need not be the same, since the wordmap's move generator
   orders equal moves differently. What each is worth, on CSW24 with four
-  cores (MAGPIE `scripts/bench_tables.sh`, 2026-10-14), in movegens a second:
+  cores (MAGPIE `scripts/bench_tables.sh`, 2026-10-14), in movegens a second
+  (the word info table rows are from when a job could ask for one; it is
+  retired, and no job gets one now):
 
   | Tables | Static player | 2-ply simmer |
   |---|---|---|
@@ -702,8 +708,9 @@ every one of the 431 leave values.
   through a real server and a real `magpie contribute` on MAGPIE's two-letter
   test data (`CSW21_ab`, `english_ab`), so its table is tiny; nothing tests a
   real 1.9 GB one. `M-11` forces a `derived_mismatch` by altering the recorded
-  hash, standing in for a server whose builder differs. `M-13` does both for
-  a word info table, on the same two-letter data.
+  hash, standing in for a server whose builder differs. `M-13` checks that a
+  player with `use_wit` stored needs no word info table (retired): no build
+  is queued, and the job is dispatched and played without one.
 
 ### Alternatives considered
 
@@ -837,7 +844,7 @@ A first deployment, in order (each step is described below):
    The import's GitHub calls are 60 an hour per address without
    `github_token_parameter_arn`; set it first (below, after the two SSM
    parameters) if more than a few imports are expected. Then make player configs and jobs. A job whose players need a
-   wordmap, a rack info table or a word info table is not dispatched until
+   wordmap or a rack info table is not dispatched until
    the derived-data builder (hourly, or at once with
    `scripts/build-derived-now.sh`) has built them: `/admin/derived-data` shows
    the queue.
@@ -1115,13 +1122,13 @@ that has to be accepted once.
 
 The backend image carries a pinned MAGPIE, built from a commit the image
 records. The server runs it to build the reference copy of every wordmap, rack
-info table, word info table and leave-generation KLV, publishes the SHA-256 for workers to
+info table and leave-generation KLV, publishes the SHA-256 for workers to
 reproduce, and throws the file away — see
 [MAGPIE on the server](#magpie-on-the-server). It still carries no data
 directory: every conversion runs against a throwaway directory written from the
 bytes a job pins, so nothing server-side reads a data file off its own disk.
 
-Wordmap, rack info table and word info table builds run in a separate scheduled task
+Wordmap and rack info table builds run in a separate scheduled task
 (`birdtest-derived-builder`), because a table peaks at about 2.4 GB of memory
 and writes a 1.9 GB file — neither of which fits the web task's half a vCPU
 and 2 GB. The builder runs hourly; `scripts/build-derived-now.sh` starts it at

@@ -7,7 +7,7 @@
   import StatusPill from './StatusPill.svelte';
 
   /**
-   * The wordmaps, rack info tables and word info tables a job waits on. A job that needs one is
+   * The wordmaps and rack info tables a job waits on. A job that needs one is
    * not handed out until the server's copy is built, and nothing else on the
    * job page moves while it waits (no claims, so no live payloads), so this
    * reads again every few seconds while a file is queued or building, and

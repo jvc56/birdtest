@@ -84,7 +84,7 @@ reads neither key.
 
 Each entry of `expected_data.derived` states, beside its role, name, hash,
 builder and build target, `bytes`: the size of the server's reference build.
-The wordmap, word info table and rack info table are a best attempt (MAGPIE
+The wordmap and rack info table are a best attempt (MAGPIE
 0.1.3): a worker short of disk or memory runs a task without the ones that do
 not fit, which is slower (a static player plays the same moves; a simming
 one's games are equally valid but need not be the same, since the wordmap's
@@ -93,6 +93,23 @@ what fits before it builds anything. A result states what it ran without, beside
 `movegens`: `"derived_skipped"`, a sorted list of `"wmp"`, `"wit"` and
 `"rit"`, `[]` for none. The server accepts the key missing (a build before
 0.1.3) and refuses anything but those three roles.
+
+**The word info table is retired.** MAGPIE measured no speedup from it and is
+dropping it. The server pins no `wit` entry in `expected_data.derived`, and
+every player in a request states `"use_wit": false` -- the key is kept because
+older clients read it; a newer MAGPIE accepts and ignores both the key and a
+`wit` entry, so it reads these fixtures in the old shape and the new. `"wit"`
+is still accepted in a result's `derived_skipped`, which older workers send.
+
+`assignment-games.json` is **still in the old shape** -- a `wit` entry pinned
+and `"use_wit": true` for player 1 -- which this server no longer emits. It
+stays so while `docker/Dockerfile` pins a MAGPIE whose `contribute` test reads
+that entry out of this file (`test_a_derived_files_size_is_read_from_the_claim`
+finds `wit` `NWL23` and its `bytes`): CI runs that test against these files.
+When the pin moves to a MAGPIE without the table, drop the `wit` entry from
+`expected_data.derived` and set player 1's `use_wit` to `false`, which is what
+the server sends now. The other assignments already state `use_wit: false`
+and pin no `wit` file.
 
 ## Capturing
 

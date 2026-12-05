@@ -581,8 +581,8 @@ async fn decline_task(
     // `task_failed` is a worker that ran the task and could not produce a
     // result the server accepted. Declining hands the slot straight back, where
     // stopping the heartbeat alone held it for the whole heartbeat timeout.
-    // `derived_mismatch` is a worker that built the wordmap, rack info table or
-    // word info table this job pins and got different bytes. Distinct from `missing_data`,
+    // `derived_mismatch` is a worker that built the wordmap or rack info table
+    // this job pins and got different bytes. Distinct from `missing_data`,
     // which is a file the contributor was supposed to have downloaded: nothing
     // the contributor can do fixes this one, and the two hashes it carries are
     // the evidence that the fleet's builders disagree -- which is exactly what
@@ -937,7 +937,9 @@ struct ResultBody {
     #[serde(default)]
     movegens: Option<serde_json::Value>,
     /// The derived files the task's players use that this worker ran without,
-    /// for want of disk or memory: `"wmp"`, `"wit"`, `"rit"`. The tables are a
+    /// for want of disk or memory: `"wmp"`, `"wit"`, `"rit"`. (`"wit"`, the
+    /// retired word info table, is no longer pinned by any claim; it is still
+    /// accepted because older workers send it.) The tables are a
     /// best attempt -- without them a static player plays the same moves and a
     /// simming one equally valid games -- so nothing depends on it; it is kept
     /// on the claim so an admin can see why a job's tasks run slow. Absent from a build before 0.1.3, which is read as none skipped.
@@ -1439,7 +1441,14 @@ async fn push_stats_until_idle(state: &AppState, job_id: Uuid) {
             if let Some(urgent) = state.sse.urgent(job_id) {
                 let _ = futures::FutureExt::now_or_never(urgent.notified());
             }
-            match jobstats::refresh_payload(&state.read_pool, job_id, state.cfg.stats_cache).await {
+            let built = jobstats::refresh_payload(
+                &state.read_pool,
+                job_id,
+                state.cfg.stats_cache,
+                state.cfg.contributors_cache,
+            )
+            .await;
+            match built {
                 Ok(Some(payload)) => {
                     state.sse.publish(job_id, payload);
                     break;

@@ -74,7 +74,7 @@ at tier 5 names a symptom.
 | 3 API | 250 | `backend/tests/`: `worker_api.rs` (52), `admin_api.rs` (59), `auth_routes.rs` (28), `worker_routes.rs` (24), `boundaries.rs` (18), `public_api.rs` (24), `admin_routes.rs` (13), `authz.rs` (7), `account.rs` (10), `auth_api.rs` (5), `finish.rs` (9), `fake_worker.rs` (1) |
 | 4 Contract | 15 | `routes::worker::contract_fixtures`, over 18 fixtures; MAGPIE checks its half in `test/contribute_test.c` |
 | 5 End-to-end | 23 | Playwright journeys `E-1`..`E-18` (`E-11` in three tests, `E-10`, `E-12` and `E-18` in two each) in `e2e/tests/*.spec.ts`, plus the `admin.setup.ts` sign-in they share; run by `e2e/run.sh` |
-| 6 MAGPIE smoke | 18 cases + 16 | `scripts/e2e_magpie.py`'s cases `M-1`..`M-7`, `M-9`..`M-19` against a real `magpie contribute` (natively via `scripts/e2e_magpie_native.sh`, or the nightly compose job); and 16 opt-in `#[ignore]` Rust tests that run the server's own MAGPIE (`MAGPIE_BIN`): `magpie_smoke.rs` (6), `magpie_leave.rs` (7), `magpie_routes.rs` (3) |
+| 6 MAGPIE smoke | 18 cases + 15 | `scripts/e2e_magpie.py`'s cases `M-1`..`M-7`, `M-9`..`M-19` against a real `magpie contribute` (natively via `scripts/e2e_magpie_native.sh`, or the nightly compose job); and 15 opt-in `#[ignore]` Rust tests that run the server's own MAGPIE (`MAGPIE_BIN`): `magpie_smoke.rs` (5), `magpie_leave.rs` (7), `magpie_routes.rs` (3) |
 
 The tier-2/3 split is by the ids a file proves; many tier-2 files also drive
 the router to reach a state, and several tier-3 files read the database
@@ -109,8 +109,8 @@ incidentally by higher tiers.
 | `version.rs` | 1 | Covered |
 | `compat.rs` | 1 | Covered |
 | `jobs/racks.rs` | 1 | Covered (`U-RACK-*`) |
-| `derived.rs` | 1 + 2 (+ 6) | Covered — naming and the gate at tier 1, the queue at tier 2 (`I-DERIVED-*`); the build itself at tier 6 (`magpie_smoke.rs`, `M-10`, `M-13`) |
-| `magpie.rs` | 1 (+ 6) | Covered — the `builders` JSON contract and error bounding at tier 1; the subprocess in the opt-in `magpie_smoke.rs` |
+| `derived.rs` | 1 + 2 (+ 6) | Covered — naming and the gate at tier 1, the queue at tier 2 (`I-DERIVED-*`); the build itself at tier 6 (`magpie_smoke.rs`, `M-10`); the retired word info table needing nothing at `I-DERIVED-11` and `M-13` |
+| `magpie.rs` | 1 (+ 6) | Covered — the `builders` JSON contract (with or without the retired `wit_builder_version`) and error bounding at tier 1; the subprocess in the opt-in `magpie_smoke.rs` |
 | `jobs/plausibility.rs` | 1 | Covered |
 | `inputdata.rs` (archive walk) | 1 | Covered (`U-ARCHIVE-*`) |
 | `inputdata.rs` (download, staging, confirm) | 2 | Covered (`I-INPUT-*`, against a fake GitHub and a real object store) |
@@ -479,6 +479,14 @@ process environment, so no test mutates `std::env` under another.
   off, floor, cap, confidence) out of a `GameConfig` and a `GamePairConfig`,
   so the two job types cannot diverge.
   *(Covered: `job::tests::test_params_read_the_same_settings_from_games_and_pairs`.)*
+- `U-WIRE-8` A player's request states `use_wit: false` whatever its config
+  stores -- the word info table is retired -- with the key kept for older
+  MAGPIE clients, and the live settings sent as stored. `magpie builders`
+  output parses with `wit_builder_version` or without it, and no builder is
+  named for the role.
+  *(Covered: `handler::tests::a_stored_use_wit_is_sent_to_a_worker_as_false`,
+  `magpie::tests::builders_json_without_a_word_info_table_version_parses`,
+  `magpie::tests::builder_ids_are_role_and_version`.)*
 
 ### `U-DISPATCH-*` — the job template cache (`jobs/dispatch.rs`)
 
@@ -2572,6 +2580,14 @@ permanent.
   forgotten (every admin action), and a build reads the job's row itself, so a
   copy read before an admin action is not cached as newer than it. *(Covered:
   `stats::the_stats_cache_follows_admin_changes`.)* (Seventeenth audit.)
+- `I-STATS-12` The contributor list is kept for `contributors_cache`, apart
+  from the payload: a fresh build, for a page or a live push, carries the list
+  as last read while the job's counters move on, but never an empty one (a
+  page open before the first result showed none for five minutes: E-4 caught
+  it); at zero it is read every build; and `forget` makes the next build read it again. The list grouped the
+  job's every completed claim on every build: 354k of them for the CSW24
+  opening-rack job, every ~12 s while its page was open. *(Covered:
+  `stats::the_contributor_list_is_kept_apart_from_the_payload`.)* (2026-11-17.)
 
 ### `I-INPUT-*` — input data import (`inputdata.rs`)
 
@@ -2593,8 +2609,7 @@ import can be watched) and a per-test MinIO bucket.
   `input_data::only_server_read_roles_keep_their_bytes_and_the_schema_insists`,
   `inputdata::tests::only_server_read_roles_keep_their_bytes`.)*
 - `I-INPUT-8` `kwg`, `klv` and `winpct` rows carry an `object_key` and their bytes are in
-  the object store: the server builds wordmaps, rack info tables and
-  word info tables from the first two (a word info table needs only the `kwg`), and serves any of the three
+  the object store: the server builds wordmaps and rack info tables from the first two, and serves any of the three
   to a worker that lacks the pinned file (`A-WORKER-31`). The key is the digest, so re-importing a tarball
   whose files have not changed uploads nothing. A row already known that names no object — a win% model
   imported before they were stored — names it once an import carrying the same bytes has run, confirmed or not
@@ -2792,7 +2807,7 @@ runs against a real MinIO.
   — two KLVs rather than two wordmap hashes, the conversion the server runs
   for every generation.)*
 
-### `I-DERIVED-*` — wordmaps, rack info tables and word info tables (`derived.rs`)
+### `I-DERIVED-*` — wordmaps and rack info tables (`derived.rs`)
 
 - `I-DERIVED-1` A job whose players ask for a wordmap queues exactly one
   `derived_data` row per (lexicon, distribution), however many players share
@@ -2858,14 +2873,15 @@ runs against a real MinIO.
   `worker_api::a_file_built_under_another_builder_is_queued_under_this_one_by_a_claim`.)*
   (Thirty-first audit: only creating or activating a job queued anything, so
   every such job answered `204` for good.)
-- `I-DERIVED-11` A player asking for a word info table queues one `wit` row,
-  named for its lexicon, with no leaves and no wordmap behind it; its job is
-  not dispatched until it is built; then a claim pins its hash under `wit-1`
-  and sets `use_wit` for that player only. A leave job's player may ask for
-  one -- the table is the lexicon's, which no generation changes. *(Covered:
-  `derived::a_word_info_table_is_the_lexicons_and_waits_like_the_others`;
-  the build at tier 6, `magpie_smoke::a_word_info_table_is_built_from_the_lexicon_alone`
-  and `M-13`.)*
+- `I-DERIVED-11` The word info table is retired. A player with `use_wit`
+  stored needs no file for it: the job's needs are empty, nothing is queued,
+  it is dispatchable at once, and a claim pins no `wit` entry and states
+  `use_wit: false` for both players. Rows of role `wit` left from before --
+  built, pending, failed, building past its lease -- are inert: no builder
+  takes one, none gates the job, and none is changed. A leave job's player
+  with `use_wit` stored needs its wordmap only. *(Covered:
+  `derived::a_stored_use_wit_needs_no_word_info_table_and_is_assigned_false`;
+  against a real contributor, `M-13`.)*
 
 ---
 
@@ -3444,10 +3460,9 @@ below.
   (Thirty-second audit.)
 - `A-ADMIN-24` Retry resets the one failed build it names, by builder and by
   the files it is built from; it reset every failed row of that role and name,
-  other builders' included. A word info table's row is listed buildable and
-  retried under its own builder; both read every role but a wordmap as a rack
-  info table's, so a failed WIT build could not be retried (thirty-third
-  audit, pass 1). *(Covered:
+  other builders' included. A word info table's row (retired; one left from
+  before) is listed, not buildable, and Retry refuses it with a `400` that
+  says so, leaving the row as it was. *(Covered:
   `admin_api::a_retry_resets_only_the_build_it_names`.)* (Thirty-second audit.)
 - `A-ADMIN-25` A player config solves the endgame and the pre-endgame exactly
   as it states: off by default; the endgame alone states no pre-endgame
@@ -4456,12 +4471,12 @@ surfacing the mismatch as a red build rather than as a dead job in production.
   without them, and reports `derived_skipped` `["rit","wmp"]` on both claims,
   which the admin's skipped-tables view counts. *(Covered:
   `case_best_attempt_tables`.)*
-- `M-13` A job with `use_wit` dispatches only once its word info table is
-  built; a worker whose table does not match the recorded hash declines with
-  `derived_mismatch` and both digests reach `worker_data_gaps`; with the right
-  hash a real `magpie contribute` builds the table from the lexicon alone (no
-  wordmap) with the server's bytes and plays with it. *(Covered:
-  `case_word_info_table`, on the two-letter data like `M-10`.)*
+- `M-13` The word info table is retired: a job whose player has `use_wit`
+  stored queues no derived build, lists no file to wait on, and is dispatched
+  with no build run; a real `magpie contribute` plays it and builds no table.
+  Holds on a MAGPIE that still has the table and on one that has dropped it.
+  *(Covered: `case_word_info_table_retired`, on the two-letter data like
+  `M-10`.)*
 
 `M-10`, `M-13` and the `capture` case run on MAGPIE's small data, which the script
 serves as a tarball from a GitHub stand-in it runs itself
@@ -4806,7 +4821,7 @@ symlinks into the repository, which `cp -RL` dereferences:
 Small, because of a useful asymmetry: the server only ever *parses*
 `letterdist` and `layout` bytes — that is what `input_data.content` is for. It
 does now hand `kwg` and `klv` bytes to MAGPIE, but only for a job whose players
-ask for a wordmap, a rack info table or a word info table, which in tier 5 none
+ask for a wordmap or a rack info table, which in tier 5 none
 do. The `winpct`
 rows stay digest-only. So the fixture carries:
 
@@ -5015,11 +5030,10 @@ GitHub Actions.
    `test/birdtest_contract/`, build it once (`test_no_pgo_release`, asserts on,
    every core; cached per pin and runner CPU, so a branch that keeps the pin
    builds nothing), and run `magpie_test contribute`; then
-   `magpie_test builderhash` (the wordmap, rack info table, word info table
+   `magpie_test builderhash` (MAGPIE's own derived-file builders
    and both KLV builders -- `createdata klv` and `rackequity2klv` -- against
    their pinned hashes), and then every command the server invokes (`convert
-   dawg2wordmap`, `convert klvwmp2rit`, `convert kwg2witv4` (or `kwg2wit` on a
-   MAGPIE without it), `createdata klv`,
+   dawg2wordmap`, `convert klvwmp2rit`, `createdata klv`,
    `convert rackequity2klv`), run as
    the server runs it on MAGPIE's two-letter test data, each required to exit 0
    with no error and to write its file. A fixture

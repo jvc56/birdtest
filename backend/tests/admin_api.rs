@@ -1258,8 +1258,8 @@ async fn a_player_config_and_a_job_state_every_setting_a_task_needs() {
         ("movegen_margin", json!(5.0)),
         ("use_wordmap", json!(true)),
         ("use_rit", json!(true)),
-        // On unless the config opts out.
-        ("use_wit", json!(true)),
+        // Retired: off unless a config still states it.
+        ("use_wit", json!(false)),
         ("max_iterations", json!(null)),
         ("threshold", json!(null)),
         ("utility_w_spread", json!(null)),
@@ -1690,15 +1690,16 @@ async fn a_player_config_may_ask_for_a_rack_info_table() {
     assert_eq!(status, StatusCode::CREATED, "{response}");
     assert_eq!(response["use_rit"], json!(true), "{response}");
 
-    // A word info table is stored as asked, and is on when nothing says.
-    assert_eq!(response["use_wit"], json!(true), "{response}");
+    // `use_wit` is retired and has no effect: off when nothing says, and
+    // still accepted, stored and returned as given.
+    assert_eq!(response["use_wit"], json!(false), "{response}");
     let (status, response) = player_config(&app, &headers, json!({
-        "name": "static-no-wit", "recorder_type": "best",
-        "kwg_id": kwg, "klv_id": klv, "num_plays_recorded": 1, "use_wit": false,
+        "name": "static-wit-stated", "recorder_type": "best",
+        "kwg_id": kwg, "klv_id": klv, "num_plays_recorded": 1, "use_wit": true,
     }))
     .await;
     assert_eq!(status, StatusCode::CREATED, "{response}");
-    assert_eq!(response["use_wit"], json!(false), "{response}");
+    assert_eq!(response["use_wit"], json!(true), "{response}");
 
     // The table travels under the pair's name, not the lexicon's. That is what
     // keeps NWL23-with-CSW21-leaves -- a configuration birdtest accepts on
@@ -2440,10 +2441,23 @@ async fn a_wordmap_on_a_distribution_with_more_than_two_blanks_is_refused() {
         sqlx::query_scalar("SELECT COUNT(*) FROM derived_data").fetch_one(&db.pool).await.unwrap();
     assert_eq!((jobs, queued), (0, 0), "nothing is created or queued");
 
-    // A word info table -- on by default, as "without" has it -- is built from
-    // the lexicon alone, which has no blanks, so it is no reason to refuse.
+    // Without either, the job is created.
     let (status, body) = send(&app, post_json("/api/admin/jobs", &headers, job(&players[1]))).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    // A stored `use_wit` is no reason to refuse and queues nothing: the word
+    // info table is retired, and no job needs one.
+    let (status, player) = player_config(&app, &headers, json!({
+        "name": "with-wit-stored", "recorder_type": "best", "kwg_id": kwg, "klv_id": klv,
+        "use_wordmap": false, "use_rit": false, "use_wit": true, "num_plays_recorded": 1,
+    })).await;
+    assert_eq!(status, StatusCode::CREATED, "{player}");
+    assert_eq!(player["use_wit"], json!(true), "{player}");
+    let (status, body) = send(&app, post_json("/api/admin/jobs", &headers, job(&player["id"]))).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let queued: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM derived_data").fetch_one(&db.pool).await.unwrap();
+    assert_eq!(queued, 0, "no word info table is queued");
 }
 
 /// A-ADMIN-24: Retry resets the one failed build it names. Rows can share a
@@ -2511,15 +2525,15 @@ async fn a_retry_resets_only_the_build_it_names() {
     }))).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
 
-    // A word info table has its own builder: the list and Retry read every
-    // role but `wmp` as a rack info table's, so a failed WIT build showed
-    // "no builder of this version" and could not be retried (thirty-third audit, pass 1).
-    let wit = state.builders.wit();
+    // A word info table is retired: a row left from when the server built
+    // one is listed, not buildable, and Retry refuses it by name and leaves
+    // it as it was.
+    let wit = "wit-1";
     sqlx::query(
         "INSERT INTO derived_data (role, name, builder, kwg_id, letterdist_id, state, attempts, error)
          VALUES ('wit', 'NWL23', $1, $2, $3, 'failed', 3, 'gone')",
     )
-    .bind(&wit)
+    .bind(wit)
     .bind(kwg)
     .bind(ld)
     .execute(&db.pool)
@@ -2528,17 +2542,19 @@ async fn a_retry_resets_only_the_build_it_names() {
     let (status, list) = send(&app, get_request("/api/admin/derived-data", &owned)).await;
     assert_eq!(status, StatusCode::OK, "{list}");
     let row = list.as_array().unwrap().iter().find(|r| r["role"] == "wit").unwrap().clone();
-    assert_eq!(row["buildable"], json!(true), "{row}");
+    assert_eq!(row["buildable"], json!(false), "{row}");
     let (status, body) = send(&app, post_json("/api/admin/derived-data/retry", &headers, json!({
         "role": row["role"], "name": row["name"], "builder": row["builder"],
         "kwg_id": row["kwg_id"], "klv_id": row["klv_id"], "letterdist_id": row["letterdist_id"],
     }))).await;
-    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
-    let wit_state: String = sqlx::query_scalar("SELECT state FROM derived_data WHERE role = 'wit'")
-        .fetch_one(&db.pool)
-        .await
-        .unwrap();
-    assert_eq!(wit_state, "pending");
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.to_string().contains("retired"), "{body}");
+    let wit_state: (String, i32) =
+        sqlx::query_as("SELECT state, attempts FROM derived_data WHERE role = 'wit'")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(wit_state, ("failed".to_string(), 3));
 }
 
 /// I-SCHED-3c: a job with nothing to hand out does not set a newcomer's

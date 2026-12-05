@@ -238,8 +238,7 @@ describe('F-SET-1 job settings', () => {
       ...KEY_LABELS, 'Win % Model', 'Maximum Total Iterations', 'Movegens per Move', 'Stopping %', 'Moves Recorded',
       'Plies Recorded', 'Minimum Iterations per Play', 'Stopping Threshold Rule', 'Sampling Rule',
       'Inference Margin', 'Win % Utility Weight', 'Spread Utility Weight', 'Spread Utility Scale',
-      'Time Limit (Seconds)', 'Movegen Margin', ...SOLVER_LABELS.slice(2), 'Wordmap', 'Rack Info Table',
-      'Word Info Table'
+      'Time Limit (Seconds)', 'Movegen Margin', ...SOLVER_LABELS.slice(2), 'Wordmap', 'Rack Info Table'
     ]);
     expect(labels(keySettings([simPlayer, solvingPlayer]))).toEqual(KEY_LABELS);
     // Every key row is a row of the full table too, or toggling would drop it.

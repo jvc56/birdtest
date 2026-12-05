@@ -57,7 +57,13 @@ pub struct Builders {
     pub wmp_builder_version: i32,
     pub rit_builder_version: i32,
     pub klv_builder_version: i32,
-    pub wit_builder_version: i32,
+    /// Retired, and read for nothing. MAGPIE has dropped the word info table
+    /// (it sped nothing up and changed no move): its `builders` still prints
+    /// this key for now and will stop, so it is optional here and a MAGPIE
+    /// with or without it parses. The server builds, pins and gates on no
+    /// word info table whatever this says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wit_builder_version: Option<i32>,
 }
 
 impl Builders {
@@ -71,23 +77,22 @@ impl Builders {
         format!("rit-{}", self.rit_builder_version)
     }
 
-    /// The identifier recorded with a word info table's hash.
-    pub fn wit(&self) -> String {
-        format!("wit-{}", self.wit_builder_version)
-    }
-
     /// The identifier recorded on a leave-generation KLV artifact.
     pub fn klv(&self) -> String {
         format!("klv-{}", self.klv_builder_version)
     }
 
     /// The builder identifier for a derived role, or an error for a role this
-    /// server does not build.
+    /// server does not build. A word info table (`wit`) is one of those: it is
+    /// retired, so it has no current builder, and an old `derived_data` row
+    /// of that role matches none -- never built, never retried.
     pub fn for_role(&self, role: &str) -> AppResult<String> {
         match role {
             "wmp" => Ok(self.wmp()),
             "rit" => Ok(self.rit()),
-            "wit" => Ok(self.wit()),
+            "wit" => Err(AppError::internal(
+                "the word info table is retired: this server builds none and has no builder for one",
+            )),
             other => Err(AppError::internal(format!("no builder for role {other:?}"))),
         }
     }
@@ -152,32 +157,6 @@ impl Magpie {
         )
         .await
         .map(|_| ())
-    }
-
-    /// A word info table for `name`, in the version 4 layout every worker
-    /// builds.
-    ///
-    /// MAGPIE #749 (2026-10-16) moved `convert kwg2wit` to a version 5 layout
-    /// without changing the WIT builder version, and added `convert kwg2witv4`
-    /// for the bytes builder 1 always wrote; `magpie contribute` builds with
-    /// that one. A server that ran `kwg2wit` on such a MAGPIE recorded a
-    /// version 5 hash, and every worker declined the job as
-    /// `derived_mismatch` (the nightly's M-13 on MAGPIE `main`, from
-    /// 2026-10-17). A MAGPIE before #749 has no `kwg2witv4`, and its
-    /// `kwg2wit` already writes version 4, so that refusal -- and only that
-    /// one -- falls back to `kwg2wit`.
-    pub async fn convert_word_info_table(
-        &self,
-        scratch: &ScratchData,
-        name: &str,
-        letterdist: &str,
-    ) -> AppResult<()> {
-        match self.convert(scratch, "kwg2witv4", name, letterdist).await {
-            Err(err) if err.message.contains("unrecognized conversion type") => {
-                self.convert(scratch, "kwg2wit", name, letterdist).await
-            }
-            other => other,
-        }
     }
 
     /// `magpie convert klvwmp2rit <name> <ld> <klv_name> <wmp_name>`.
@@ -415,15 +394,16 @@ mod tests {
             wmp_builder_version: 1,
             rit_builder_version: 2,
             klv_builder_version: 3,
-            wit_builder_version: 4,
+            wit_builder_version: Some(4),
         };
         assert_eq!(builders.wmp(), "wmp-1");
         assert_eq!(builders.rit(), "rit-2");
         assert_eq!(builders.klv(), "klv-3");
         assert_eq!(builders.for_role("wmp").unwrap(), "wmp-1");
         assert_eq!(builders.for_role("rit").unwrap(), "rit-2");
-        assert_eq!(builders.wit(), "wit-4");
-        assert_eq!(builders.for_role("wit").unwrap(), "wit-4");
+        // Retired: no builder, whatever version the binary still prints.
+        let retired = builders.for_role("wit").unwrap_err();
+        assert!(retired.message.contains("retired"), "{}", retired.message);
         assert!(builders.for_role("klv").is_err());
     }
 
@@ -436,7 +416,22 @@ mod tests {
         assert_eq!(builders.magpie_version, "0.1.0");
         assert_eq!(builders.build_target, "nehalem");
         assert_eq!(builders.wmp(), "wmp-1");
-        assert_eq!(builders.wit(), "wit-1");
+        assert_eq!(builders.wit_builder_version, Some(1));
+    }
+
+    /// MAGPIE is dropping the word info table, and `wit_builder_version` goes
+    /// with it: a binary that no longer prints the key is read all the same.
+    #[test]
+    fn builders_json_without_a_word_info_table_version_parses() {
+        let printed = r#"{"magpie_version":"0.1.0","build_target":"nehalem","wmp_builder_version":1,"rit_builder_version":2,"klv_builder_version":3}"#;
+        let builders: Builders = serde_json::from_str(printed).unwrap();
+        assert_eq!(builders.wit_builder_version, None);
+        assert_eq!(builders.wmp(), "wmp-1");
+        assert_eq!(builders.rit(), "rit-2");
+        assert_eq!(builders.klv(), "klv-3");
+        assert!(builders.for_role("wit").is_err());
+        // And it is not written back out as a null a reader might trip on.
+        assert!(!serde_json::to_string(&builders).unwrap().contains("wit_builder_version"));
     }
 
     #[test]

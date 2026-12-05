@@ -415,9 +415,6 @@ def player_config(
                 "use_wordmap": wordmap,
                 # A table is built from the wordmap, so no wordmap is no table.
                 "use_rit": rit and wordmap,
-                # Off with the wordmap: --no-wordmap means no job waits on the
-                # derived-file builder, which builds this table too.
-                "use_wit": wordmap,
                 **(sim or {}),
             },
         ),
@@ -753,7 +750,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--allocation", type=int, default=100)
     parser.add_argument("--no-wordmap", dest="wordmap", action="store_false",
                         help="players (and the leave-generation bot) play without a wordmap, "
-                             "the rack info table built from one, or a word info table, so no "
+                             "or the rack info table built from one, so no "
                              "job waits on the derived-file builder; a player config that "
                              "already exists by name is reused as it is")
     parser.add_argument("--no-rit", dest="rit", action="store_false",
