@@ -225,6 +225,13 @@ pub struct PlayerConfig {
     pub peg_nested_cand_caps: Option<Vec<i32>>,
     pub peg_nested_max_depth: Option<i32>,
     pub peg_nested_strides: Option<Vec<i32>>,
+    /// How a simmer's rollouts choose their plays (MAGPIE 0.1.6; see
+    /// [`crate::rollout_search`]): simulation settings like the rest, `None`
+    /// for a static player and `Some` for every simmer, each search
+    /// `{"enabled": false}` when off.
+    pub sim_finish: Option<bool>,
+    pub lamc: Option<sqlx::types::Json<crate::rollout_search::Lamc>>,
+    pub rlamc: Option<sqlx::types::Json<crate::rollout_search::Rlamc>>,
     /// `None` once the admin who created it has been deleted.
     pub created_by: Option<Uuid>,
     pub created_at: DateTime<Utc>,
@@ -317,6 +324,9 @@ pub struct GameConfig {
     /// How MAGPIE spends its threads: `igp` or `pgp` (see
     /// [`crate::jobs::handler::GameRequest::threading_mode`]).
     pub threading_mode: String,
+    /// MAGPIE's `-apstaticbag` (0.1.6): until the bag holds this many tiles
+    /// or fewer, both players play the top static-equity play. 0 is never.
+    pub autoplay_static_bag: i32,
 }
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
@@ -341,6 +351,9 @@ pub struct GamePairConfig {
     pub capture_first_divergence: bool,
     /// As on [`GameConfig::threading_mode`].
     pub threading_mode: String,
+    /// As on [`GameConfig::autoplay_static_bag`]: a pair reaches the same
+    /// late position in both its games before its players' choices differ.
+    pub autoplay_static_bag: i32,
 }
 
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
@@ -510,6 +523,7 @@ mod tests {
             confidence_pct: 97.5,
             capture_positions: false,
             threading_mode: "igp".into(),
+            autoplay_static_bag: 0,
         };
         let pairs = GamePairConfig {
             job_id,
@@ -523,6 +537,7 @@ mod tests {
             capture_positions: false,
             capture_first_divergence: false,
             threading_mode: "igp".into(),
+            autoplay_static_bag: 0,
         };
 
         let fields = |p: TestParams| (p.enabled, p.min_units, p.max_units, p.confidence_pct);

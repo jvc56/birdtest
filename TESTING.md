@@ -68,11 +68,11 @@ at tier 5 names a symptom.
 
 | Tier | Tests | Where |
 |---|---|---|
-| 1 Unit | 250 | `#[cfg(test)]` in `jobs::plausibility` (30), `inputdata` (30), `jobs::racks` (17), `stats::bradley_terry` (30), `stats::match_test` (10), `stats::outcomes` (7), `error` (9), `config` (8), `extract` (7), `routes::admin` (16), `jobs::handler` (6), `backups` (5), `auth::api_key` (6), `auth::session` (4), `clientip` (5), `version` (4), `auth::csrf` (3), `compat` (3), `derived` (3), `jobs::opening_rack` (7), `magpie` (3), `models::job` (3), `routes::public` (3), `sse` (5), `email` (8), `jobs::dispatch` (2), `ratelimit` (2), `routes::auth` (2), `jobs::game` (2), `board`, `exports`, `jobs`, `jobs::leave_gen`, `routes` (1 each); `jobs::game_pair` (3), `artifacts` (2) |
-| 1F Frontend unit | 224 | Vitest, `frontend/src/lib/`: `format.test.ts` (44), `jobProgress.test.ts` (6), `status.test.ts` (2), `jobSettings.test.ts` (13), `matchScore.test.ts` (4), `matchTest.test.ts` (8), `moveList.test.ts` (5), `consensus.test.ts` (8), `cgp.test.ts` (16), `api.test.ts` (18), `auth.test.ts` (17), `accountRules.test.ts` (9), `ratingPool.test.ts` (7), `sse.test.ts` (12), `importWatch.test.ts` (10), `poller.test.ts` (7), `contributeDocs.test.ts` (4), `nginxConfig.test.ts` (3), and `charts/`: `ratingDotPlot.test.ts` (19), `labels.test.ts` (2), `residuals.test.ts` (5), `pentanomial.test.ts` (5) |
+| 1 Unit | 254 | `#[cfg(test)]` in `jobs::plausibility` (30), `inputdata` (30), `jobs::racks` (17), `stats::bradley_terry` (30), `stats::match_test` (10), `stats::outcomes` (7), `error` (9), `config` (8), `extract` (7), `routes::admin` (16), `jobs::handler` (6), `backups` (5), `auth::api_key` (6), `auth::session` (4), `clientip` (5), `version` (4), `auth::csrf` (3), `compat` (3), `derived` (3), `jobs::opening_rack` (7), `magpie` (3), `models::job` (3), `routes::public` (3), `sse` (5), `email` (8), `jobs::dispatch` (2), `ratelimit` (2), `routes::auth` (2), `jobs::game` (2), `board`, `exports`, `jobs`, `jobs::leave_gen`, `routes` (1 each); `jobs::game_pair` (3), `artifacts` (2), `rollout_search` (4) |
+| 1F Frontend unit | 228 | Vitest, `frontend/src/lib/`: `format.test.ts` (44), `jobProgress.test.ts` (6), `status.test.ts` (2), `jobSettings.test.ts` (14), `rolloutSearch.test.ts` (3), `matchScore.test.ts` (4), `matchTest.test.ts` (8), `moveList.test.ts` (5), `consensus.test.ts` (8), `cgp.test.ts` (16), `api.test.ts` (18), `auth.test.ts` (17), `accountRules.test.ts` (9), `ratingPool.test.ts` (7), `sse.test.ts` (12), `importWatch.test.ts` (10), `poller.test.ts` (7), `contributeDocs.test.ts` (4), `nginxConfig.test.ts` (3), and `charts/`: `ratingDotPlot.test.ts` (19), `labels.test.ts` (2), `residuals.test.ts` (5), `pentanomial.test.ts` (5) |
 | 2 Integration | 186 | `backend/tests/`: `leave_gen.rs` (34), `ratings.rs` (33), `scheduler.rs` (19), `jobs.rs` (20), `stats.rs` (19), `input_data.rs` (14), `derived.rs` (9), `leave_generation.rs` (8), `exports.rs` (16), `submissions.rs` (6), `artifacts.rs` (5), `audit.rs` (3) |
-| 3 API | 250 | `backend/tests/`: `worker_api.rs` (52), `admin_api.rs` (59), `auth_routes.rs` (28), `worker_routes.rs` (24), `boundaries.rs` (18), `public_api.rs` (24), `admin_routes.rs` (13), `authz.rs` (7), `account.rs` (10), `auth_api.rs` (5), `finish.rs` (9), `fake_worker.rs` (1) |
-| 4 Contract | 15 | `routes::worker::contract_fixtures`, over 18 fixtures; MAGPIE checks its half in `test/contribute_test.c` |
+| 3 API | 252 | `backend/tests/`: `worker_api.rs` (52), `admin_api.rs` (59), `auth_routes.rs` (28), `worker_routes.rs` (24), `boundaries.rs` (18), `public_api.rs` (24), `admin_routes.rs` (15), `authz.rs` (7), `account.rs` (10), `auth_api.rs` (5), `finish.rs` (9), `fake_worker.rs` (1) |
+| 4 Contract | 16 | `routes::worker::contract_fixtures`, over 18 fixtures; MAGPIE checks its half in `test/contribute_test.c` |
 | 5 End-to-end | 23 | Playwright journeys `E-1`..`E-18` (`E-11` in three tests, `E-10`, `E-12` and `E-18` in two each) in `e2e/tests/*.spec.ts`, plus the `admin.setup.ts` sign-in they share; run by `e2e/run.sh` |
 | 6 MAGPIE smoke | 18 cases + 15 | `scripts/e2e_magpie.py`'s cases `M-1`..`M-7`, `M-9`..`M-19` against a real `magpie contribute` (natively via `scripts/e2e_magpie_native.sh`, or the nightly compose job); and 15 opt-in `#[ignore]` Rust tests that run the server's own MAGPIE (`MAGPIE_BIN`): `magpie_smoke.rs` (5), `magpie_leave.rs` (7), `magpie_routes.rs` (3) |
 
@@ -488,6 +488,32 @@ process environment, so no test mutates `std::env` under another.
   `magpie::tests::builders_json_without_a_word_info_table_version_parses`,
   `magpie::tests::builder_ids_are_role_and_version`.)*
 
+### `U-ROLL-*` — rollout search (`rollout_search.rs`)
+
+A simmer's rollout finish, LAMC and RLAMC (MAGPIE 0.1.6), as player-config
+creation reads them from a body.
+
+- `U-ROLL-1` Left out, all three are off (`false`, `{"enabled": false}`); a
+  search turned on with nothing else takes MAGPIE's defaults
+  (`magpie_defaults.rs`), LAMC's 24 rounds and 256 evaluated when RLAMC is on
+  too, as the CLI sets them, and an RLAMC of depth 1 with one default level.
+  *(Covered: `rollout_search::tests::a_search_turned_on_alone_takes_magpies_defaults`.)*
+- `U-ROLL-2` Every numeric setting is held to MAGPIE's CLI bounds
+  (`config_load_lamc`, `config_load_rlamc`), both ends accepted and one past
+  either refused on its own field (`lamc.pool_size`,
+  `rlamc.levels[0].num_samples`). *(Covered:
+  `rollout_search::tests::every_bound_is_the_clis`.)*
+- `U-ROLL-3` What the CLI refuses besides a bound -- levels other than the
+  depth, a `search` other than `lamc` or `topk`, an unknown, empty or repeated
+  play feature (any case is one; stored lower case) -- and what birdtest
+  refuses besides: an unknown key, an `enabled` that is missing or not a
+  boolean, and a setting beside `"enabled": false`. *(Covered:
+  `rollout_search::tests::what_magpie_would_refuse_is_refused_on_its_field`.)*
+- `U-ROLL-4` A search off is `{"enabled": false}` on the wire and in the row,
+  and one on states its settings beside `enabled`; each reads back what was
+  written. *(Covered:
+  `rollout_search::tests::a_search_is_enabled_and_its_settings_side_by_side`.)*
+
 ### `U-DISPATCH-*` — the job template cache (`jobs/dispatch.rs`)
 
 - `U-DISPATCH-1` Forgetting a job drops its template, and forgetting an unknown
@@ -893,7 +919,8 @@ Each entry's tests are the `describe` block named for its id.
   Position Recorder as yes, no or "yes (first divergences)"; an
   opening-rack job's minimum and maximum analyses per rack and its consensus
   share, "—" at a maximum of 1; a leave job's generations and each one's
-  target; then sim cutoff, a games or pairs job's Threading, "Intra-game parallelism (all threads on one game)"
+  target; then sim cutoff, a games or pairs job's Static Opening, "no" or
+  "until bag ≤ 10", its Threading, "Intra-game parallelism (all threads on one game)"
   or "Per-game parallelism (one game per thread)", the test's minimum, batch
   sizes, the oldest MAGPIE); a job without a test shows none of the test's settings but its
   "no", and a leave job has no sim cutoff and no lexicon or wordmap row of
@@ -907,7 +934,10 @@ Each entry's tests are the `describe` block named for its id.
   static player, and Movegen Margin "—" unless the recorder keeps moves
   within an equity margin; players side by side, a row they differ in
   marked; the simulation rows of the full table only when one of them
-  simulates. Rows
+  simulates, and among them the rollout rows -- Rollout Finish, LAMC, RLAMC,
+  each search's settings only when some player has it on, an RLAMC level's
+  values joined across levels -- with a player's search summary naming them
+  ("LAMC, RLAMC depth 2, rollout finish"). Rows
   are keyed on a stable id, not their label, so the wording can change
   without the rules that mark rows. Marked unused: what a leave job never reads
   (leaves, win% model, moves generated, recorder, plays and plies recorded,
@@ -1058,6 +1088,15 @@ Each entry's tests are the `describe` block named for its id.
   jobs just created** -- a round robin at 0% beside a job at 100% gets its
   share, where it once changed nothing -- every other job at 0%, and every job
   when none is chosen. *(Covered: `allocation.test.ts`.)*
+
+### `F-ROLL-*` — `lib/rolloutSearch.ts`
+
+- `F-ROLL-1` What needs MAGPIE 0.1.6 (`newerBuildUses`, `rolloutFloorReason`,
+  `belowRolloutFloor`): a player's rollout finish, LAMC and RLAMC, and a job's
+  static bag above 0, named in words, and nothing for a job with all of them
+  off; the form's numeric settings are MAGPIE's, each with its CLI bounds and
+  default (LAMC's 24 rounds and 256 evaluated when RLAMC is on); and a player's
+  search reads in a few words. *(Covered: `rolloutSearch.test.ts`.)*
 
 ### `F-CONS-*` — `lib/consensus.ts`
 
@@ -1826,7 +1865,8 @@ job creation touches needs one caller here.
 - `I-JOB-1` Creating each of the four job types inserts its config row with
   every column populated, and reads back identical; a games job created with
   only its target runs no match test, and stores the test's default
-  confidence (95%) and a floor of 0, and the default threading, `igp`.
+  confidence (95%) and a floor of 0, the default threading, `igp`, and no
+  static opening (`autoplay_static_bag` 0).
   *(Covered:
   `jobs::each_job_type_stores_every_setting_it_was_created_with`,
   `jobs::a_leave_generation_job_stores_every_setting_it_was_created_with`.)*
@@ -1871,7 +1911,8 @@ job creation touches needs one caller here.
   from 1 to the cap (`job_game_config_counts`, `job_game_pair_config_counts`).
   The stopping rule reads them unsigned, so a negative cap was one no job
   reached. A games row that states no batch gets 2, the least even one
-  (KL-87). *(Covered:
+  (KL-87). The static opening's bag is 0 to 100 on both tables
+  (`*_autoplay_static_bag_range`). *(Covered:
   `jobs::a_games_or_pairs_jobs_counts_are_held_by_the_schema`.)* (Thirty-third
   audit, pass 1.)
 - `I-JOB-1g` **A job's bingo bonus is 0 to 500**, refused by name at creation
@@ -3530,6 +3571,26 @@ below.
   `admin_routes::a_jobs_magpie_floor_is_changed_on_its_own_in_any_state`,
   `audit::every_destructive_admin_action_writes_exactly_its_record`; that only
   an admin may, by `A-AUTHZ`.)*
+- `A-ADMIN-33` **A simmer states its rollout search** (MAGPIE 0.1.6): the
+  rollout finish, LAMC and RLAMC are off when its body leaves them out, and a
+  search turned on takes MAGPIE's defaults for what it leaves out -- LAMC's
+  larger surrogate and rounds, and a per-play minimum of 50 rather than 500,
+  when RLAMC is on -- stored and served as stated. A static player has all
+  three null, and one that states any is a `400` on `num_plies`; a value the
+  CLI would refuse is a `400` on its own field (`lamc.keep`,
+  `rlamc.levels[0].search`). *(Covered:
+  `admin_routes::a_simmer_states_its_rollout_search_and_a_static_player_none`;
+  the rules one by one, `U-ROLL-*`.)*
+- `A-ADMIN-34` **A job playing them needs MAGPIE 0.1.6.** A games or pairs job
+  whose `autoplay_static_bag` is above 0, or any job with a player whose
+  rollout finish, LAMC or RLAMC is on, is refused on `min_magpie_version`
+  below 0.1.6, naming what needs it; created at 0.1.6, its floor cannot be
+  lowered past it by `PATCH .../min-magpie-version`, and can be raised. A job
+  with all of them off keeps any floor. `autoplay_static_bag` is 0 unless
+  stated, 0 to 100, and refused on an opening-rack or leave job; the job's
+  settings show it, and a task claimed from it carries the player's settings
+  and the bag. *(Covered:
+  `admin_routes::a_job_playing_the_rollout_settings_needs_magpie_0_1_6`.)*
 
 ### `A-RATE-*` — `routes/ratings.rs`
 
@@ -3976,6 +4037,14 @@ copy.
   `contract_fixtures::a_reissue_carries_one_candidate_list_per_rack`,
   `contract_fixtures::assignments_carry_a_task_request_this_build_understands`;
   MAGPIE's `test_contract_fixtures_carry_every_key_contribute_reads`.)*
+- `C-14` Every player in every assignment fixture states `sim_finish`, `lamc`
+  and `rlamc`: a simmer each set, a search `{"enabled": false}` or on with
+  every one of its settings (RLAMC one level per depth), a static player each
+  null. A games or pairs request states `autoplay_static_bag`, and no other
+  request type does. `assignment-games.json`'s simmer has all three on, a
+  two-level RLAMC included, and a static bag of 10, at a floor of 0.1.6, so
+  every key MAGPIE 0.1.6 reads is in a fixture. *(Covered:
+  `contract_fixtures::every_player_states_its_rollout_search_and_games_their_static_bag`.)*
 - `C-10` `decline-missing-data.json`, a decline naming a file not found and one
   found with other bytes, parses as the body the server takes, with `actual`
   left out reading as its `null`; MAGPIE builds the same body key for key.

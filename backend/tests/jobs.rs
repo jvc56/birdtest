@@ -184,7 +184,7 @@ async fn each_job_type_stores_every_setting_it_was_created_with() {
             "player_config_ids": [p1, p2], "games_per_batch": 4,
             "test_enabled": true,
             "min_games": 100, "max_games": 2000, "confidence_pct": 97.5,
-            "capture_positions": true, "threading_mode": "pgp",
+            "capture_positions": true, "threading_mode": "pgp", "autoplay_static_bag": 7,
         }))
         .await;
     assert_eq!(status, StatusCode::CREATED, "{created}");
@@ -197,6 +197,7 @@ async fn each_job_type_stores_every_setting_it_was_created_with() {
             "job_id": games, "player1_config_id": p1, "player2_config_id": p2,
             "games_per_batch": 4, "test_enabled": true, "min_games": 100, "max_games": 2000,
             "confidence_pct": 97.5, "capture_positions": true, "threading_mode": "pgp",
+            "autoplay_static_bag": 7,
         }),
     );
     let job = job_row(&db, games).await;
@@ -219,12 +220,13 @@ async fn each_job_type_stores_every_setting_it_was_created_with() {
     let (status, created) = admin
         .create_job(json!({
             "job_type": "game_pairs", "variant": "classic",
-            "letterdist_id": ld, "layout_id": layout,
+            "letterdist_id": ld, "layout_id": layout, "min_magpie_version": "0.1.6",
             "player_config_ids": [p2, p1], "pairs_per_batch": 3,
             "test_enabled": true,
             "min_pairs": 10, "max_pairs": 500, "confidence_pct": 90.0,
             "capture_positions": true,
             "capture_first_divergence": true, "threading_mode": "pgp",
+            "autoplay_static_bag": 12,
         }))
         .await;
     assert_eq!(status, StatusCode::CREATED, "{created}");
@@ -238,6 +240,7 @@ async fn each_job_type_stores_every_setting_it_was_created_with() {
             "pairs_per_batch": 3, "test_enabled": true, "min_pairs": 10, "max_pairs": 500,
             "confidence_pct": 90.0, "capture_positions": true,
             "capture_first_divergence": true, "threading_mode": "pgp",
+            "autoplay_static_bag": 12,
         }),
     );
     assert_eq!(job_row(&db, pairs).await["job_type"], "game_pairs");
@@ -256,6 +259,7 @@ async fn each_job_type_stores_every_setting_it_was_created_with() {
             "job_id": plain, "player1_config_id": p1, "player2_config_id": p2,
             "games_per_batch": 2, "test_enabled": false, "min_games": 0, "max_games": 10,
             "confidence_pct": 95.0, "capture_positions": false, "threading_mode": "igp",
+            "autoplay_static_bag": 0,
         }),
     );
 
@@ -701,6 +705,21 @@ async fn a_games_or_pairs_jobs_counts_are_held_by_the_schema() {
             let db_err = err.as_database_error().expect("a database error");
             assert_eq!(db_err.code().as_deref(), Some("23514"), "{set}: {db_err}");
             assert_eq!(db_err.constraint(), Some(format!("{table}_counts").as_str()), "{set}");
+        }
+        // The static opening's bag, 0 (never) to 100 (0005).
+        for bag in [-1, 101] {
+            let err = sqlx::query(&format!("UPDATE {table} SET autoplay_static_bag = $2 WHERE job_id = $1"))
+                .bind(job)
+                .bind(bag)
+                .execute(&db.pool)
+                .await
+                .expect_err("a bag out of range");
+            let db_err = err.as_database_error().expect("a database error");
+            assert_eq!(
+                db_err.constraint(),
+                Some(format!("{table}_autoplay_static_bag_range").as_str()),
+                "{bag}"
+            );
         }
         sqlx::query(&format!(
             "UPDATE {table} SET test_enabled = TRUE, min_{unit} = 10 WHERE job_id = $1"

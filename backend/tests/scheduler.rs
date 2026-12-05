@@ -1050,7 +1050,8 @@ async fn an_opening_rack_job_needs_its_players_files_and_the_jobs_bag_and_board(
          SET num_plies = 2, winpct_id = $2, max_iterations = 1000, stopping_pct = 99,
              use_inference = false, time_limit_secs = 0, min_play_iterations = 100,
              threshold = 'none', sampling_rule = 'round_robin', inference_margin = 0,
-             utility_w_winpct = 1, utility_w_spread = 0, utility_spread_scale = 1
+             utility_w_winpct = 1, utility_w_spread = 0, utility_spread_scale = 1,
+             sim_finish = false, lamc = jsonb_build_object('enabled', false), rlamc = jsonb_build_object('enabled', false)
          WHERE id = $1",
     )
         .bind(player)

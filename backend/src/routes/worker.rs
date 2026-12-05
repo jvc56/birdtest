@@ -1908,6 +1908,86 @@ mod contract_fixtures {
         }
     }
 
+    /// C-14: every player in an assignment states `sim_finish`, `lamc` and
+    /// `rlamc` -- set for a simmer, each search `{"enabled": false}` or on
+    /// with every setting, and null for a static player -- and a games or
+    /// pairs request `autoplay_static_bag`, no other request type one. The
+    /// games fixture's simmer has all three on, a deeper RLAMC included, so
+    /// every key MAGPIE 0.1.6 reads is in a fixture.
+    #[test]
+    fn every_player_states_its_rollout_search_and_games_their_static_bag() {
+        let lamc_keys = [
+            "enabled", "pool_size", "keep", "seed_plays", "shallow_samples", "max_rounds",
+            "stable_rounds", "explore_share", "max_universe", "max_evaluated", "max_bag",
+            "num_finalists", "static_finalists", "refine", "skip_twins", "length_scale", "ucb_beta",
+            "features",
+        ];
+        let level_keys = [
+            "last_ply", "num_candidates", "num_samples", "horizon_plies", "margin", "decision_cache",
+            "search", "pool_size", "rounds", "finish",
+        ];
+        let keys = |v: &Value| -> Vec<String> {
+            let mut keys: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
+            keys.sort();
+            keys
+        };
+        let sorted = |k: &[&str]| -> Vec<String> {
+            let mut k: Vec<String> = k.iter().map(|s| s.to_string()).collect();
+            k.sort();
+            k
+        };
+        let mut seen_on = (false, false, false);
+        for (name, fixture) in [
+            ("games", include_str!("../../../contract-fixtures/assignment-games.json")),
+            ("opening-rack", include_str!("../../../contract-fixtures/assignment-opening-rack.json")),
+            ("opening-rack-candidates", OPENING_RACK_CANDIDATES_ASSIGNMENT),
+            ("leave-generation", include_str!("../../../contract-fixtures/assignment-leave-generation.json")),
+            ("game-pairs", GAME_PAIRS_ASSIGNMENT),
+            ("anon-uuid", ANON_UUID_ASSIGNMENT),
+        ] {
+            let value: Value = serde_json::from_str(fixture).unwrap();
+            let request = &value["task_request"];
+            match request["job_type"].as_str().unwrap() {
+                "games" | "game_pairs" => {
+                    let bag = request["autoplay_static_bag"].as_i64().unwrap_or_else(|| panic!("{name}"));
+                    assert!((0..=100).contains(&bag), "{name}: {bag}");
+                }
+                _ => assert!(request.get("autoplay_static_bag").is_none(), "{name}"),
+            }
+            let players = request.as_object().unwrap().iter().filter(|(k, _)| k.starts_with("player"));
+            for (seat, player) in players {
+                let what = format!("{name} {seat}");
+                if player["num_plies"].as_i64().unwrap() == 0 {
+                    for key in ["sim_finish", "lamc", "rlamc"] {
+                        assert!(player.get(key).is_some_and(Value::is_null), "{what}: {key}");
+                    }
+                    continue;
+                }
+                seen_on.0 |= player["sim_finish"].as_bool().unwrap_or_else(|| panic!("{what}"));
+                let lamc = &player["lamc"];
+                if lamc["enabled"] == json!(true) {
+                    seen_on.1 = true;
+                    assert_eq!(keys(lamc), sorted(&lamc_keys), "{what} lamc");
+                } else {
+                    assert_eq!(lamc, &json!({ "enabled": false }), "{what}");
+                }
+                let rlamc = &player["rlamc"];
+                if rlamc["enabled"] == json!(true) {
+                    seen_on.2 = true;
+                    assert_eq!(keys(rlamc), sorted(&["enabled", "depth", "pre_endgame", "levels"]), "{what}");
+                    let levels = rlamc["levels"].as_array().unwrap();
+                    assert_eq!(levels.len() as i64, rlamc["depth"].as_i64().unwrap(), "{what}");
+                    for level in levels {
+                        assert_eq!(keys(level), sorted(&level_keys), "{what} level");
+                    }
+                } else {
+                    assert_eq!(rlamc, &json!({ "enabled": false }), "{what}");
+                }
+            }
+        }
+        assert_eq!(seen_on, (true, true, true), "a fixture turns each on");
+    }
+
     /// C-12: a decline at the time limit is a token and its reason alone.
     #[test]
     fn a_time_limit_decline_parses_as_a_decline_body() {

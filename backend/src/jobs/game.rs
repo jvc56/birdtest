@@ -209,6 +209,7 @@ pub async fn next_request(
             bingo_bonus: job_data.bingo_bonus,
             sim_cutoff: job_data.sim_cutoff,
             threading_mode: config.threading_mode.clone(),
+            autoplay_static_bag: config.autoplay_static_bag,
             player1: player1.clone(),
             player2: player2.clone(),
         },

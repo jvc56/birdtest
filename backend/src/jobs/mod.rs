@@ -517,12 +517,14 @@ pub(crate) async fn load_game_request(
     template: &dispatch::JobTemplate,
     task_id: Uuid,
 ) -> AppResult<GameRequest> {
-    // The threading mode is the job's, like the players, and fixed at its
-    // creation: no task row repeats it.
-    let (player1, player2, threading_mode) = match &template.kind {
-        dispatch::JobKind::Games { player1, player2, config } => (player1, player2, &config.threading_mode),
+    // The threading mode and the static bag are the job's, like the players,
+    // and fixed at its creation: no task row repeats them.
+    let (player1, player2, threading_mode, static_bag) = match &template.kind {
+        dispatch::JobKind::Games { player1, player2, config } => {
+            (player1, player2, &config.threading_mode, config.autoplay_static_bag)
+        }
         dispatch::JobKind::GamePairs { player1, player2, config } => {
-            (player1, player2, &config.threading_mode)
+            (player1, player2, &config.threading_mode, config.autoplay_static_bag)
         }
         _ => return Err(template.mismatch("games")),
     };
@@ -536,6 +538,7 @@ pub(crate) async fn load_game_request(
         bingo_bonus: template.data.bingo_bonus,
         sim_cutoff: template.data.sim_cutoff,
         threading_mode: threading_mode.clone(),
+        autoplay_static_bag: static_bag,
         letter_distribution: row.get("letter_distribution"),
         board_layout: row.get("board_layout"),
         player1: player1.clone(),

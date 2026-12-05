@@ -3,6 +3,18 @@
   import { goto } from '$app/navigation';
   import { optionalIntList, optionalNumber } from '$lib/format';
   import { api, errorText, type InputData } from '$lib/api';
+  import {
+    DEFAULT_FEATURES,
+    LAMC_FLAGS,
+    LAMC_NUMBERS,
+    PLAY_FEATURES,
+    RLAMC_LEVEL_NUMBERS,
+    RLAMC_MAX_DEPTH,
+    RLAMC_MIN_PLAY_ITERATIONS,
+    ROLLOUT_MIN_MAGPIE,
+    lamcDefault,
+    type RlamcLevel
+  } from '$lib/rolloutSearch';
 
   let name = '';
   let recorderType = 'best';
@@ -72,6 +84,52 @@
   let pegNestedMaxDepth: number | '' = '';
   let pegNestedStrides = '';
   $: if (!solveEndgame) runPeg = false;
+  // How a simmer's rollouts choose their plays (MAGPIE 0.1.6): all off unless
+  // asked for. A blank number is MAGPIE's default, which the server writes
+  // into the config; the placeholders show it.
+  let simFinish = false;
+  let lamcOn = false;
+  let lamcNumbers: Record<string, number | '' | null> = Object.fromEntries(LAMC_NUMBERS.map((f) => [f.key, '']));
+  let lamcFlags: Record<string, boolean> = Object.fromEntries(LAMC_FLAGS.map((f) => [f.key, f.default]));
+  let lamcFeatures: string[] = [...DEFAULT_FEATURES];
+  let rlamcOn = false;
+  let rlamcDepth = 1;
+  let rlamcPreEndgame = true;
+  type LevelForm = {
+    numbers: Record<string, number | '' | null>;
+    decision_cache: boolean;
+    search: RlamcLevel['search'];
+    finish: boolean;
+  };
+  const newLevel = (): LevelForm => ({
+    numbers: Object.fromEntries(RLAMC_LEVEL_NUMBERS.map((f) => [f.key, ''])),
+    decision_cache: true,
+    search: 'lamc',
+    finish: true
+  });
+  let rlamcLevels: LevelForm[] = [newLevel()];
+  // One level per depth: a deeper search adds levels at their defaults, a
+  // shallower one drops the deepest.
+  $: if (rlamcLevels.length !== rlamcDepth && rlamcDepth >= 1 && rlamcDepth <= RLAMC_MAX_DEPTH) {
+    rlamcLevels =
+      rlamcLevels.length > rlamcDepth
+        ? rlamcLevels.slice(0, rlamcDepth)
+        : [...rlamcLevels, ...Array.from({ length: rlamcDepth - rlamcLevels.length }, newLevel)];
+  }
+  function toggleFeature(feature: string, on: boolean) {
+    lamcFeatures = on
+      ? PLAY_FEATURES.filter((f) => f === feature || lamcFeatures.includes(f))
+      : lamcFeatures.filter((f) => f !== feature);
+  }
+  /** The numbers stated, blanks left out for the server to fill. */
+  function stated(numbers: Record<string, number | '' | null>): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const [key, value] of Object.entries(numbers)) {
+      const number = optional(value);
+      if (number !== null) out[key] = number;
+    }
+    return out;
+  }
   let error = '';
   // Whether `error` is the last submit's: only that is cleared by an edit, not
   // a failure to load the form's choices.
@@ -164,7 +222,29 @@
         peg_nested: peg ? pegNested : null,
         peg_nested_cand_caps: nested ? listField(pegNestedCandCaps, 'Nested Caps') : null,
         peg_nested_max_depth: nested ? optional(pegNestedMaxDepth) : null,
-        peg_nested_strides: nested ? listField(pegNestedStrides, 'Nested Strides') : null
+        peg_nested_strides: nested ? listField(pegNestedStrides, 'Nested Strides') : null,
+        // Simulation settings: a static player states none of them.
+        sim_finish: simming ? simFinish : null,
+        lamc: !simming
+          ? null
+          : lamcOn
+            ? { enabled: true, ...stated(lamcNumbers), ...lamcFlags, features: lamcFeatures }
+            : { enabled: false },
+        rlamc: !simming
+          ? null
+          : rlamcOn
+            ? {
+                enabled: true,
+                depth: rlamcDepth,
+                pre_endgame: rlamcPreEndgame,
+                levels: rlamcLevels.map((level) => ({
+                  ...stated(level.numbers),
+                  decision_cache: level.decision_cache,
+                  search: level.search,
+                  finish: level.finish
+                }))
+              }
+            : { enabled: false }
       });
       goto('/admin/player-configs');
       return created;
@@ -277,6 +357,136 @@
         Uses Inference (-si)
       </label>
     </div>
+
+    <fieldset class="space-y-3 rounded border p-3" data-testid="rollout-search">
+      <legend class="px-1 text-sm font-medium">Rollouts</legend>
+      <p class="text-xs text-muted-foreground">
+        How the simulation's rollouts choose their plays. Any of these on needs MAGPIE
+        {ROLLOUT_MIN_MAGPIE} or later: a job using this player gets that floor. All off, the player
+        plays as every player before them did.
+      </p>
+      <label class="flex items-center gap-2 text-sm">
+        <input type="checkbox" bind:checked={simFinish} />
+        Rollout Finish (-sfinish1)
+      </label>
+      <p class="text-xs text-muted-foreground">
+        A rollout whose bag is empty at its horizon plays on to the end of the game by static equity.
+      </p>
+
+      <label class="flex items-center gap-2 text-sm">
+        <input type="checkbox" bind:checked={lamcOn} />
+        LAMC (-lamc1)
+      </label>
+      {#if lamcOn}
+        <p class="text-xs text-muted-foreground">
+          Locally Adaptive Monte Carlo picks the plays the simulation considers by short rollouts
+          over a model of the plays' features. Blank is MAGPIE's default, shown.
+        </p>
+        <div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
+          {#each LAMC_NUMBERS as f (f.key)}
+            <div>
+              <label class="label" for="lamc-{f.key}">{f.label} ({f.option})</label>
+              <input
+                id="lamc-{f.key}"
+                type="number"
+                min={f.min}
+                max={f.max}
+                step={f.decimal ? 'any' : 1}
+                class="input"
+                placeholder={String(lamcDefault(f.key, rlamcOn))}
+                bind:value={lamcNumbers[f.key]}
+              />
+            </div>
+          {/each}
+          {#each LAMC_FLAGS as f (f.key)}
+            <label class="flex items-end gap-2 text-sm">
+              <input type="checkbox" bind:checked={lamcFlags[f.key]} />
+              {f.label} ({f.option})
+            </label>
+          {/each}
+        </div>
+        <fieldset>
+          <legend class="label">Features (-lamcfeatures)</legend>
+          <div class="grid grid-cols-3 gap-1 sm:grid-cols-4">
+            {#each PLAY_FEATURES as feature}
+              <label class="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={lamcFeatures.includes(feature)}
+                  on:change={(e) => toggleFeature(feature, e.currentTarget.checked)}
+                />
+                {feature}
+              </label>
+            {/each}
+          </div>
+          {#if lamcFeatures.length === 0}<p class="field-error">Choose at least one feature.</p>{/if}
+        </fieldset>
+      {/if}
+
+      <label class="flex items-center gap-2 text-sm">
+        <input type="checkbox" bind:checked={rlamcOn} />
+        RLAMC (-rlamc1)
+      </label>
+      {#if rlamcOn}
+        <p class="text-xs text-muted-foreground">
+          Recursive rollouts: at the plies each level names, the player on turn chooses its play by a
+          small search of its own instead of the top play by static equity. With RLAMC on, a blank
+          Minimum Iterations per Play is {RLAMC_MIN_PLAY_ITERATIONS}, and LAMC's blank rounds and
+          evaluated plays are 24 and 256, as in MAGPIE.
+        </p>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="label" for="rlamcdepth">Depth (-rlamcdepth)</label>
+            <input id="rlamcdepth" type="number" min="1" max={RLAMC_MAX_DEPTH} required class="input" bind:value={rlamcDepth} />
+          </div>
+          <label class="flex items-end gap-2 text-sm">
+            <input type="checkbox" bind:checked={rlamcPreEndgame} />
+            Preendgame Rule (-rlamcpeg)
+          </label>
+        </div>
+        {#each rlamcLevels as level, index}
+          <fieldset class="space-y-2 rounded border p-2">
+            <legend class="px-1 text-sm">Level {index + 1}</legend>
+            <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div>
+                <label class="label" for="rlamc-search-{index}">Search (-rlamcsearch)</label>
+                <select id="rlamc-search-{index}" class="input" bind:value={level.search}>
+                  <option value="lamc">lamc</option>
+                  <option value="topk">topk</option>
+                </select>
+              </div>
+              {#each RLAMC_LEVEL_NUMBERS as f (f.key)}
+                <div>
+                  <label class="label" for="rlamc-{f.key}-{index}">{f.label} ({f.option})</label>
+                  <input
+                    id="rlamc-{f.key}-{index}"
+                    type="number"
+                    min={f.min}
+                    max={f.max}
+                    step="1"
+                    class="input"
+                    placeholder={String(f.default)}
+                    bind:value={level.numbers[f.key]}
+                  />
+                </div>
+              {/each}
+              <label class="flex items-end gap-2 text-sm">
+                <input type="checkbox" bind:checked={level.decision_cache} />
+                Decision Cache (-rlamccache)
+              </label>
+              <label class="flex items-end gap-2 text-sm">
+                <input type="checkbox" bind:checked={level.finish} />
+                Finish (-rlamcfinish)
+              </label>
+            </div>
+          </fieldset>
+        {/each}
+        <p class="text-xs text-muted-foreground">
+          Candidates and Margin are read by a top-k search, Pool Size and Rounds by a LAMC search;
+          every level states all of them.
+        </p>
+      {/if}
+    </fieldset>
   {/if}
 
   <div>
@@ -415,7 +625,13 @@
       {/if}
       <div>
         <label class="label" for="minpi">Minimum Iterations per Play (-mi)</label>
-        <input id="minpi" type="number" class="input" bind:value={minPlayIterations} />
+        <input
+          id="minpi"
+          type="number"
+          class="input"
+          placeholder={simming && rlamcOn ? String(RLAMC_MIN_PLAY_ITERATIONS) : ''}
+          bind:value={minPlayIterations}
+        />
       </div>
       <div>
         <label class="label" for="threshold">Stopping Threshold Rule (-th)</label>
