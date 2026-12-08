@@ -337,6 +337,8 @@ struct PlayerSettings {
     sim_finish: Option<bool>,
     lamc: Option<crate::rollout_search::Lamc>,
     rlamc: Option<crate::rollout_search::Rlamc>,
+    /// The opening book the player opens each game with, or null.
+    opening_book: Option<crate::opening_book::OpeningBookPin>,
 }
 
 fn no_role(role: &&'static str) -> bool {
@@ -387,6 +389,7 @@ impl PlayerSettings {
             sim_finish: c.sim_finish,
             lamc: c.lamc.map(|json| json.0),
             rlamc: c.rlamc.map(|json| json.0),
+            opening_book: c.opening_book.map(|json| json.0),
         }
     }
 }

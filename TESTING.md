@@ -68,11 +68,11 @@ at tier 5 names a symptom.
 
 | Tier | Tests | Where |
 |---|---|---|
-| 1 Unit | 254 | `#[cfg(test)]` in `jobs::plausibility` (30), `inputdata` (30), `jobs::racks` (17), `stats::bradley_terry` (30), `stats::match_test` (10), `stats::outcomes` (7), `error` (9), `config` (8), `extract` (7), `routes::admin` (16), `jobs::handler` (6), `backups` (5), `auth::api_key` (6), `auth::session` (4), `clientip` (5), `version` (4), `auth::csrf` (3), `compat` (3), `derived` (3), `jobs::opening_rack` (7), `magpie` (3), `models::job` (3), `routes::public` (3), `sse` (5), `email` (8), `jobs::dispatch` (2), `ratelimit` (2), `routes::auth` (2), `jobs::game` (2), `board`, `exports`, `jobs`, `jobs::leave_gen`, `routes` (1 each); `jobs::game_pair` (3), `artifacts` (2), `rollout_search` (4) |
-| 1F Frontend unit | 228 | Vitest, `frontend/src/lib/`: `format.test.ts` (44), `jobProgress.test.ts` (6), `status.test.ts` (2), `jobSettings.test.ts` (14), `rolloutSearch.test.ts` (3), `matchScore.test.ts` (4), `matchTest.test.ts` (8), `moveList.test.ts` (5), `consensus.test.ts` (8), `cgp.test.ts` (16), `api.test.ts` (18), `auth.test.ts` (17), `accountRules.test.ts` (9), `ratingPool.test.ts` (7), `sse.test.ts` (12), `importWatch.test.ts` (10), `poller.test.ts` (7), `contributeDocs.test.ts` (4), `nginxConfig.test.ts` (3), and `charts/`: `ratingDotPlot.test.ts` (19), `labels.test.ts` (2), `residuals.test.ts` (5), `pentanomial.test.ts` (5) |
+| 1 Unit | 256 | `#[cfg(test)]` in `jobs::plausibility` (30), `inputdata` (30), `jobs::racks` (17), `stats::bradley_terry` (30), `stats::match_test` (10), `stats::outcomes` (7), `error` (9), `config` (8), `extract` (7), `routes::admin` (16), `jobs::handler` (6), `backups` (5), `auth::api_key` (6), `auth::session` (4), `clientip` (5), `version` (4), `auth::csrf` (3), `compat` (3), `derived` (3), `jobs::opening_rack` (7), `magpie` (3), `models::job` (3), `routes::public` (3), `sse` (5), `email` (8), `jobs::dispatch` (2), `ratelimit` (2), `routes::auth` (2), `jobs::game` (2), `board`, `exports`, `jobs`, `jobs::leave_gen`, `routes` (1 each); `jobs::game_pair` (3), `artifacts` (2), `rollout_search` (4), `opening_book` (2) |
+| 1F Frontend unit | 229 | Vitest, `frontend/src/lib/`: `format.test.ts` (44), `jobProgress.test.ts` (6), `status.test.ts` (2), `jobSettings.test.ts` (15), `rolloutSearch.test.ts` (3), `matchScore.test.ts` (4), `matchTest.test.ts` (8), `moveList.test.ts` (5), `consensus.test.ts` (8), `cgp.test.ts` (16), `api.test.ts` (18), `auth.test.ts` (17), `accountRules.test.ts` (9), `ratingPool.test.ts` (7), `sse.test.ts` (12), `importWatch.test.ts` (10), `poller.test.ts` (7), `contributeDocs.test.ts` (4), `nginxConfig.test.ts` (3), and `charts/`: `ratingDotPlot.test.ts` (19), `labels.test.ts` (2), `residuals.test.ts` (5), `pentanomial.test.ts` (5) |
 | 2 Integration | 186 | `backend/tests/`: `leave_gen.rs` (34), `ratings.rs` (33), `scheduler.rs` (19), `jobs.rs` (20), `stats.rs` (19), `input_data.rs` (14), `derived.rs` (9), `leave_generation.rs` (8), `exports.rs` (16), `submissions.rs` (6), `artifacts.rs` (5), `audit.rs` (3) |
-| 3 API | 252 | `backend/tests/`: `worker_api.rs` (52), `admin_api.rs` (59), `auth_routes.rs` (28), `worker_routes.rs` (24), `boundaries.rs` (18), `public_api.rs` (24), `admin_routes.rs` (15), `authz.rs` (7), `account.rs` (10), `auth_api.rs` (5), `finish.rs` (9), `fake_worker.rs` (1) |
-| 4 Contract | 16 | `routes::worker::contract_fixtures`, over 18 fixtures; MAGPIE checks its half in `test/contribute_test.c` |
+| 3 API | 253 | `backend/tests/`: `worker_api.rs` (52), `admin_api.rs` (59), `auth_routes.rs` (28), `worker_routes.rs` (24), `boundaries.rs` (18), `public_api.rs` (24), `admin_routes.rs` (16), `authz.rs` (7), `account.rs` (10), `auth_api.rs` (5), `finish.rs` (9), `fake_worker.rs` (1) |
+| 4 Contract | 17 | `routes::worker::contract_fixtures`, over 18 fixtures; MAGPIE checks its half in `test/contribute_test.c` |
 | 5 End-to-end | 23 | Playwright journeys `E-1`..`E-18` (`E-11` in three tests, `E-10`, `E-12` and `E-18` in two each) in `e2e/tests/*.spec.ts`, plus the `admin.setup.ts` sign-in they share; run by `e2e/run.sh` |
 | 6 MAGPIE smoke | 18 cases + 15 | `scripts/e2e_magpie.py`'s cases `M-1`..`M-7`, `M-9`..`M-19` against a real `magpie contribute` (natively via `scripts/e2e_magpie_native.sh`, or the nightly compose job); and 15 opt-in `#[ignore]` Rust tests that run the server's own MAGPIE (`MAGPIE_BIN`): `magpie_smoke.rs` (5), `magpie_leave.rs` (7), `magpie_routes.rs` (3) |
 
@@ -513,6 +513,16 @@ creation reads them from a body.
   and one on states its settings beside `enabled`; each reads back what was
   written. *(Covered:
   `rollout_search::tests::a_search_is_enabled_and_its_settings_side_by_side`.)*
+
+### `U-BOOK-*` — opening books (`opening_book.rs`)
+
+- `U-BOOK-1` Every published book is found by its lexicon, and only one per
+  lexicon, with a lower-case sha256 and a size to pin; a lexicon with none has
+  none. *(Covered: `opening_book::tests::every_book_is_one_lexicons`.)*
+- `U-BOOK-2` A pin's path is `books/<name>.obk`, and it names each of a job's
+  letter distribution, board, bingo bonus and variant that is not its book's,
+  and nothing for a job that matches. *(Covered:
+  `opening_book::tests::a_pin_names_what_a_job_differs_in`.)*
 
 ### `U-DISPATCH-*` — the job template cache (`jobs/dispatch.rs`)
 
@@ -1097,6 +1107,14 @@ Each entry's tests are the `describe` block named for its id.
   off; the form's numeric settings are MAGPIE's, each with its CLI bounds and
   default (LAMC's 24 rounds and 256 evaluated when RLAMC is on); and a player's
   search reads in a few words. *(Covered: `rolloutSearch.test.ts`.)*
+
+### `F-BOOK-*` — opening books
+
+- `F-BOOK-1` A player's opening book needs MAGPIE 0.1.6 (`newerBuildUses`),
+  leads its summary ("CSW24 opening book · static, by equity"), and is a key
+  row ("CSW24 (book-CSW24-20261206)" or "none") listed only beside a player
+  with one, unused in an opening-rack or leave job. *(Covered:
+  `jobSettings.test.ts`, `rolloutSearch.test.ts`.)*
 
 ### `F-CONS-*` — `lib/consensus.ts`
 
@@ -3591,6 +3609,17 @@ below.
   settings show it, and a task claimed from it carries the player's settings
   and the bag. *(Covered:
   `admin_routes::a_job_playing_the_rollout_settings_needs_magpie_0_1_6`.)*
+- `A-ADMIN-35` **A player opens with its lexicon's opening book.** A config
+  with `opening_book: true` pins the book published for its lexicon (name,
+  release, sha256), which the admin and public reads return, and one on a
+  lexicon with none is refused on `opening_book`. A games job with a book
+  player is refused below a floor of 0.1.6, naming the book; on another board
+  than the book's; and with two players on different books. An opening-rack
+  job with a book player is refused on `player_config_id`, before its floor
+  is. A task claimed from a book job names the book on its player and null on
+  the other, and its `expected_data.files` pins it: role `book`, path
+  `books/CSW24.obk`, no tarball and no source. *(Covered:
+  `admin_routes::a_player_opens_with_its_lexicons_opening_book`.)*
 
 ### `A-RATE-*` — `routes/ratings.rs`
 
@@ -4045,6 +4074,11 @@ copy.
   two-level RLAMC included, and a static bag of 10, at a floor of 0.1.6, so
   every key MAGPIE 0.1.6 reads is in a fixture. *(Covered:
   `contract_fixtures::every_player_states_its_rollout_search_and_games_their_static_bag`.)*
+- `C-15` Every player in every assignment fixture states `opening_book`, null
+  in all of them (MAGPIE's tests run the fixtures, and no test machine holds a
+  book); a book's `expected_data` file is role `book`, path `books/<name>.obk`,
+  `tarball_date` null and `sources` empty. *(Covered:
+  `contract_fixtures::every_player_states_its_opening_book`.)*
 - `C-10` `decline-missing-data.json`, a decline naming a file not found and one
   found with other bytes, parses as the body the server takes, with `actual`
   left out reading as its `null`; MAGPIE builds the same body key for key.

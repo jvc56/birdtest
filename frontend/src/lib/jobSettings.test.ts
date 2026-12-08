@@ -11,7 +11,7 @@ const staticPlayer: PlayerSettings = {
   utility_w_winpct: null, utility_w_spread: null, utility_spread_scale: null, movegen_margin: 5,
   endgame_plies: 0, peg_max_bag: 0, peg_stage_top_k: null, peg_scenario_stride: null,
   peg_opp_model: null, peg_nested: null, peg_nested_cand_caps: null, peg_nested_max_depth: null,
-  peg_nested_strides: null, sim_finish: null, lamc: null, rlamc: null
+  peg_nested_strides: null, sim_finish: null, lamc: null, rlamc: null, opening_book: null
 };
 const solvingPlayer: PlayerSettings = {
   ...staticPlayer, role: 'player 2', id: 'p3', name: 'solver-NWL23',
@@ -52,6 +52,10 @@ const SOLVER_LABELS = [
   'Uses Endgame', 'Uses Preendgame', 'PEG Schedule', 'PEG Stride', 'PEG Opponent', 'Nested Lookahead',
   'Nested Caps', 'Nested Depth', 'Nested Strides'
 ];
+const book = {
+  name: 'CSW24', release: 'book-CSW24-20261206', sha256: 'a'.repeat(64), bytes: 1305489072,
+  lexicon: 'CSW24', letter_distribution: 'english', layout: 'standard15', bingo_bonus: 50, variant: 'classic'
+};
 const opening: JobConfig = {
   job: { ...config.job, job_type: 'opening_rack' },
   opening_racks: {
@@ -212,8 +216,9 @@ describe('F-SET-1 job settings', () => {
     // two margins are not marked as one in a games job.
     const twoMargins = playerRows([staticPlayer, { ...staticPlayer, movegen_margin: 9 }], unusedPlayerSettings(config));
     expect(byLabel(twoMargins, 'Movegen Margin').differs).toBe(false);
-    // Every id named is a row of the full table, so none is silently unmatched.
-    const every = playerRows([simPlayer, solvingPlayer]).map((r) => r.id);
+    // Every id named is a row of the full table, so none is silently unmatched
+    // (the opening book's beside a player with one).
+    const every = playerRows([simPlayer, solvingPlayer, { ...staticPlayer, opening_book: book }]).map((r) => r.id);
     for (const job of [leave, opening, staticOpening, config, capturing, twoStatic]) {
       for (const id of unusedPlayerSettings(job)) expect(every).toContain(id);
     }
@@ -318,6 +323,20 @@ describe('F-SET-1 job settings', () => {
     expect(keySettings([staticPlayer, solvingPlayer])).toContainEqual({
       id: 'pre_endgame', label: 'Uses Preendgame', values: ['no', 'yes (bag ≤ 2)'], differs: true
     });
+  });
+
+  it("F-BOOK-1 shows a player's opening book, first in its summary, and not for job types that play none", () => {
+    const booked: PlayerSettings = { ...staticPlayer, id: 'p6', name: 'booked', opening_book: book };
+    expect(playerSummary(booked)).toBe('CSW24 opening book · static, by equity');
+    expect(playerSummary(booked, new Set(['opening_book']))).toBe('static, by equity');
+    const rows = keySettings([staticPlayer, booked]);
+    expect(rows).toContainEqual({
+      id: 'opening_book', label: 'Opening Book', values: ['none', 'CSW24 (book-CSW24-20261206)'], differs: true
+    });
+    for (const job_type of ['opening_rack', 'leave_generation'] as const) {
+      expect(unusedPlayerSettings({ ...config, job: { ...config.job, job_type } }).has('opening_book')).toBe(true);
+    }
+    expect(unusedPlayerSettings(config).has('opening_book')).toBe(false);
   });
 
   it("shows a simmer's rollout search, each search's settings only where one is on, and a job's static opening", () => {

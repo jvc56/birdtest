@@ -140,11 +140,30 @@ export const RLAMC_MIN_PLAY_ITERATIONS = 50;
 /** The largest `autoplay_static_bag` a job takes. */
 export const MAX_AUTOPLAY_STATIC_BAG = 100;
 
+/**
+ * The opening book a player opens each game with (MAGPIE 0.1.6), as its
+ * config pins it: the published book for its lexicon, and what it was made
+ * for. The server holds the list of published books.
+ */
+export interface OpeningBook {
+  name: string;
+  release: string;
+  sha256: string;
+  bytes: number;
+  lexicon: string;
+  letter_distribution: string;
+  layout: string;
+  bingo_bonus: number;
+  variant: string;
+}
+
 /** The settings a player's rollouts are read from, as the server sends them. */
 export interface RolloutPlayer {
   sim_finish: boolean | null;
   lamc: Lamc | null;
   rlamc: Rlamc | null;
+  /** Not a rollout setting, but one MAGPIE 0.1.6 plays too; absent is none. */
+  opening_book?: OpeningBook | null;
 }
 
 /** What of a player needs MAGPIE 0.1.6, in words; empty for none. */
@@ -153,6 +172,7 @@ export function newerBuildUses(p: RolloutPlayer): string[] {
   if (p.sim_finish) uses.push('rollout finish');
   if (p.lamc?.enabled) uses.push('LAMC');
   if (p.rlamc?.enabled) uses.push('RLAMC');
+  if (p.opening_book) uses.push('opening book');
   return uses;
 }
 

@@ -6,7 +6,7 @@
  * which every state-mutating request needs and no read does.
  */
 
-import type { Lamc, Rlamc } from '$lib/rolloutSearch';
+import type { Lamc, OpeningBook, Rlamc } from '$lib/rolloutSearch';
 
 export class ApiError extends Error {
   constructor(
@@ -578,6 +578,8 @@ export interface PlayerConfig {
   sim_finish: boolean | null;
   lamc: Lamc | null;
   rlamc: Rlamc | null;
+  /** The opening book it opens each game with (MAGPIE 0.1.6), or null. */
+  opening_book: OpeningBook | null;
   created_at: string;
 }
 

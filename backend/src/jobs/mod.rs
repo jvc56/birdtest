@@ -823,7 +823,8 @@ pub(crate) async fn insert_game_results(
 ///
 /// `role` and `name` are what the client resolves through its own data path
 /// search; `path` and `tarball_date` exist for the message it prints when the
-/// file is missing or wrong.
+/// file is missing or wrong. An opening book (role `book`) comes from a
+/// MAGPIE-DATA release rather than a tarball, and has no `tarball_date`.
 ///
 /// `bytes` and `sources` are for a client whose own copy is not this one: it
 /// fetches the file from a source, expecting `bytes` of it, and keeps it only
@@ -838,7 +839,7 @@ pub struct ExpectedFile {
     pub name: String,
     pub path: String,
     pub sha256: String,
-    pub tarball_date: String,
+    pub tarball_date: Option<String>,
     /// The file's size, which bounds what a client will read from a source.
     pub bytes: i64,
     /// Where the file can be fetched, best first; a source that starts with
@@ -861,9 +862,10 @@ pub fn input_source(sha256: &str) -> String {
 ///
 /// This is a query, not an inference engine: the job pins its letter
 /// distribution and board, and its players pin their own lexicon, leaves and
-/// win% model. Two players on the same lexicon contribute one `kwg` entry, not
-/// two; a static player contributes no `winpct` entry at all, because MAGPIE
-/// never opens one for it.
+/// win% model, and an opening book if they open with one. Two players on the
+/// same lexicon contribute one `kwg` entry, not two; a static player
+/// contributes no `winpct` entry at all, because MAGPIE never opens one for
+/// it.
 pub async fn expected_data(
     conn: &mut PgConnection,
     job: &crate::models::job::Job,
@@ -905,8 +907,38 @@ pub async fn expected_data(
          ORDER BY d.role, d.name",
     )
     .bind(job.id)
-    .fetch_all(conn)
+    .fetch_all(&mut *conn)
     .await?;
+
+    // A player's book is pinned on its config, not in `input_data`: the
+    // server never holds the bytes (a book is 1.3 GB), so a worker without
+    // them has only `download_data.sh --book` to go on, and `sources` is
+    // empty. Only a games or game-pairs player has one (`routes::admin`
+    // refuses it elsewhere). Two players with the same book state it once.
+    let books = sqlx::query_scalar::<_, sqlx::types::Json<crate::opening_book::OpeningBookPin>>(
+        "SELECT DISTINCT pc.opening_book
+         FROM player_configs pc
+         JOIN (SELECT unnest(ARRAY[player1_config_id, player2_config_id]) AS id
+               FROM job_game_config WHERE job_id = $1
+               UNION
+               SELECT unnest(ARRAY[player1_config_id, player2_config_id])
+               FROM job_game_pair_config WHERE job_id = $1) p ON p.id = pc.id
+         WHERE pc.opening_book IS NOT NULL",
+    )
+    .bind(job.id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut books: Vec<_> = books.into_iter().map(|json| json.0).collect();
+    books.sort_by(|a, b| (&a.name, &a.sha256).cmp(&(&b.name, &b.sha256)));
+    let books = books.into_iter().map(|book| ExpectedFile {
+        role: crate::opening_book::ROLE.into(),
+        path: book.path(),
+        name: book.name,
+        sha256: book.sha256,
+        tarball_date: None,
+        bytes: book.bytes,
+        sources: Vec::new(),
+    });
 
     Ok(rows
         .into_iter()
@@ -921,12 +953,13 @@ pub async fn expected_data(
                 role: row.get("role"),
                 name: row.get("name"),
                 path: row.get("path"),
-                tarball_date: row.get("tarball_date"),
+                tarball_date: Some(row.get("tarball_date")),
                 bytes: row.get("bytes"),
                 sources,
                 sha256,
             }
         })
+        .chain(books)
         .collect())
 }
 

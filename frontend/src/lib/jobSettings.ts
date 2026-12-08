@@ -13,6 +13,7 @@ import {
   rolloutSummary,
   type Lamc,
   type LamcSettings,
+  type OpeningBook,
   type Rlamc,
   type RlamcLevel
 } from '$lib/rolloutSearch';
@@ -68,6 +69,8 @@ export interface PlayerSettings {
   sim_finish: boolean | null;
   lamc: Lamc | null;
   rlamc: Rlamc | null;
+  /** The opening book it opens each game with (MAGPIE 0.1.6), or null. */
+  opening_book: OpeningBook | null;
 }
 
 /** A player config as anyone may read it (`GET /api/player-configs`). */
@@ -185,10 +188,12 @@ export function playerSummary(p: PlayerSettings, unused: ReadonlySet<string> = N
     p.movegens_per_move && !unused.has('movegens_per_move')
       ? [`${p.movegens_per_move.toLocaleString()} movegens a move`]
       : [];
-  if (unused.has('endgame') || !solves(p)) return [search, ...budget].join(' · ');
+  // Its first move, which comes before the rest of the game's search.
+  const book = p.opening_book && !unused.has('opening_book') ? [`${p.opening_book.name} opening book`] : [];
+  if (unused.has('endgame') || !solves(p)) return [...book, search, ...budget].join(' · ');
   const solving = [`${p.endgame_plies}-ply endgame`];
   if (p.peg_max_bag > 0) solving.push(`PEG ≤${p.peg_max_bag}`);
-  return [search, ...solving, ...budget].join(' · ');
+  return [...book, search, ...solving, ...budget].join(' · ');
 }
 
 /** One of a job's settings. `id` names the setting whatever its label says. */
@@ -379,6 +384,14 @@ const PLAYER_ROWS: PlayerRowSpec[] = [
   { id: 'use_inference', label: 'Uses Inference', value: (p) => (p.use_inference ? 'yes' : 'no'), key: true },
   { id: 'pre_endgame', label: 'Uses Preendgame', value: (p) => preEndgameText(p), key: true },
   { id: 'endgame', label: 'Uses Endgame', value: (p) => endgameText(p), key: true },
+  {
+    id: 'opening_book',
+    label: 'Opening Book',
+    value: (p) => (p.opening_book ? `${p.opening_book.name} (${p.opening_book.release})` : 'none'),
+    key: true,
+    // Listed only beside a player with one: most never have one.
+    when: (p) => p.opening_book !== null
+  },
   { id: 'win_pct', label: 'Win % Model', value: field('win_pct'), sim: true },
   { id: 'max_iterations', label: 'Maximum Total Iterations', value: field('max_iterations'), sim: true },
   // Any player's: a static one may state it too, though only a simmer or a
@@ -465,6 +478,8 @@ const LEAVE_UNUSED: ReadonlySet<string> = new Set([
   'num_plays_recorded',
   'num_plies_recorded',
   'movegen_margin',
+  // Only a games or pairs player opens with a book.
+  'opening_book',
   // A leave game ends before the bag is small enough for either solver.
   ...SOLVER_ROWS
 ]);
@@ -477,6 +492,8 @@ const LEAVE_UNUSED: ReadonlySet<string> = new Set([
 const OPENING_RACK_UNUSED: ReadonlySet<string> = new Set([
   'use_inference',
   'inference_margin',
+  // A book is what an opening-rack job makes, so its player never opens with one.
+  'opening_book',
   ...SOLVER_ROWS
 ]);
 

@@ -26,6 +26,11 @@ describe('F-ROLL-1 rollout search: what needs MAGPIE 0.1.6', () => {
     expect(rolloutFloorReason([{ ...lamc, name: 'sim' }, { ...lamc, name: 'sim' }], 8)).toBe(
       "a static opening to bag 8, sim's LAMC"
     );
+    const book = { name: 'CSW24' } as unknown as NonNullable<Parameters<typeof newerBuildUses>[0]['opening_book']>;
+    expect(newerBuildUses({ ...staticPlayer, opening_book: book })).toEqual(['opening book']);
+    expect(rolloutFloorReason([{ ...staticPlayer, opening_book: book, name: 'booked' }], 0)).toBe(
+      "booked's opening book"
+    );
     expect(belowRolloutFloor('0.1.5')).toBe(true);
     expect(belowRolloutFloor('0.1.6')).toBe(false);
     expect(belowRolloutFloor('1.0')).toBe(false);

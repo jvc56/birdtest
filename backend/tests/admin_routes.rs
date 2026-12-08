@@ -66,6 +66,7 @@ async fn count(db: &TestDb, sql: &str) -> i64 {
 }
 
 /// The files a job over English on NWL23 pins.
+#[derive(Clone, Copy)]
 struct Files {
     letterdist: Uuid,
     layout: Uuid,
@@ -1353,4 +1354,128 @@ async fn a_job_playing_the_rollout_settings_needs_magpie_0_1_6() {
         assert_eq!(request[seat]["lamc"]["max_evaluated"], json!(128), "{request}");
         assert_eq!(request[seat]["rlamc"], json!({ "enabled": false }), "{request}");
     }
+}
+
+// --- A-ADMIN-35 ---------------------------------------------------------------
+
+/// A-ADMIN-35: a player config opens with an opening book (MAGPIE 0.1.6):
+/// the one published for its lexicon, pinned on the config and shown by the
+/// reads, and refused for a lexicon with none. A games job with a book player
+/// needs MAGPIE 0.1.6; its tasks name the book per player and pin its bytes
+/// in `expected_data` (role `book`, no tarball, no source). Refused: a book
+/// player in an opening-rack job, a job on another board than the book's,
+/// and two players with different books.
+#[tokio::test]
+async fn a_player_opens_with_its_lexicons_opening_book() {
+    let db = TestDb::new().await;
+    let admin = Admin::new(&db).await;
+    let mut files = files(&db).await;
+    files.kwg = db.input_data("kwg", "CSW24").await;
+    files.klv = db.input_data("klv", "CSW24").await;
+    let book = birdtest::opening_book::for_lexicon("CSW24").unwrap();
+
+    let mut body = static_config("booked", &files);
+    body["opening_book"] = json!(true);
+    let booked = created_config(&admin, body).await;
+    assert_eq!(booked["opening_book"]["name"], json!("CSW24"), "{booked}");
+    assert_eq!(booked["opening_book"]["sha256"], json!(book.sha256), "{booked}");
+    assert_eq!(booked["opening_book"]["release"], json!(book.release), "{booked}");
+    let (status, public) = admin.get(&format!("/api/player-configs/{}", booked["id"].as_str().unwrap())).await;
+    assert_eq!(status, StatusCode::OK, "{public}");
+    assert_eq!(public["opening_book"], booked["opening_book"], "{public}");
+    let plain = created_config(&admin, static_config("bookless", &files)).await;
+    assert_eq!(plain["opening_book"], Value::Null, "{plain}");
+
+    // NWL23 has no book.
+    let nwl = Files { kwg: db.input_data("kwg", "NWL23").await, klv: db.input_data("klv", "NWL23").await, ..files };
+    let mut body = static_config("nwl-booked", &nwl);
+    body["opening_book"] = json!(true);
+    let (status, refused) = admin.post("/api/admin/player-configs", body).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert_eq!(refused["fields"][0]["field"], "opening_book", "{refused}");
+
+    let job = |files: &Files, p1: &Value, p2: &Value, floor: &str| {
+        let mut body = games_job_body(files, &p1["id"], &p2["id"]);
+        body["min_magpie_version"] = json!(floor);
+        body
+    };
+    // The floor.
+    let (status, refused) = admin.post("/api/admin/jobs", job(&files, &booked, &plain, "0.1.5")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert_eq!(refused["fields"][0]["field"], "min_magpie_version", "{refused}");
+    let why = refused["fields"][0]["message"].as_str().unwrap();
+    assert!(why.contains("booked's opening book") && why.contains("0.1.6"), "{why}");
+
+    // Another board than the book's.
+    let other_board = Files { layout: db.input_data("layout", "other15").await, ..files };
+    let (status, refused) = admin.post("/api/admin/jobs", job(&other_board, &booked, &plain, "0.1.6")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert!(message(&refused).contains("board other15"), "{refused}");
+
+    // An opening-rack job, refused before its floor is.
+    let (status, refused) = admin
+        .post(
+            "/api/admin/jobs",
+            json!({
+                "job_type": "opening_rack", "variant": "classic", "letterdist_id": files.letterdist,
+                "layout_id": files.layout, "player_config_id": booked["id"],
+                "min_magpie_version": "0.1.5",
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert_eq!(refused["fields"][0]["field"], "player_config_id", "{refused}");
+
+    // Two releases of the CSW24 book.
+    let reissued = created_config(&admin, {
+        let mut body = static_config("rebooked", &files);
+        body["opening_book"] = json!(true);
+        body
+    })
+    .await;
+    sqlx::query(
+        "UPDATE player_configs
+         SET opening_book = opening_book || jsonb_build_object('release', 'book-CSW24-later', 'sha256', $2::text)
+         WHERE id = $1",
+    )
+    .bind(Uuid::parse_str(reissued["id"].as_str().unwrap()).unwrap())
+    .bind("ab".repeat(32))
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let (status, refused) = admin.post("/api/admin/jobs", job(&files, &booked, &reissued, "0.1.6")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert!(message(&refused).contains("MAGPIE plays one book"), "{refused}");
+
+    // A book player against a bookless one.
+    let (status, created) = admin.post("/api/admin/jobs", job(&files, &booked, &plain, "0.1.6")).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let job_id = created["jobs"][0]["id"].as_str().unwrap().to_string();
+    let (_, config) = admin.get(&format!("/api/jobs/{job_id}/config")).await;
+    let books: Vec<_> = config["players"].as_array().unwrap().iter().map(|p| p["opening_book"]["name"].clone()).collect();
+    assert!(books.contains(&json!("CSW24")) && books.contains(&Value::Null), "{config}");
+
+    let (status, body) =
+        admin.put("/api/admin/jobs/allocations", json!({ "allocations": [{ "job_id": job_id, "allocation": 50 }] })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, assignment) = claim(&admin.app, &[], "0.1.6", &[]).await;
+    assert_eq!(status, StatusCode::OK, "{assignment}");
+    let request = &assignment["task_request"];
+    let seats: Vec<_> = ["player1", "player2"].iter().map(|seat| request[*seat]["opening_book"].clone()).collect();
+    assert!(seats.contains(&json!("CSW24")) && seats.contains(&Value::Null), "{request}");
+    let books: Vec<_> = assignment["expected_data"]["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["role"] == "book")
+        .cloned()
+        .collect();
+    assert_eq!(
+        books,
+        vec![json!({
+            "role": "book", "name": "CSW24", "path": "books/CSW24.obk", "sha256": book.sha256,
+            "tarball_date": null, "bytes": book.bytes, "sources": [],
+        })],
+        "{assignment}"
+    );
 }

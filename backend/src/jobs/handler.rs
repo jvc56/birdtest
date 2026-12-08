@@ -130,6 +130,13 @@ pub struct PlayerSpec {
     pub sim_finish: Option<bool>,
     pub lamc: Option<crate::rollout_search::Lamc>,
     pub rlamc: Option<crate::rollout_search::Rlamc>,
+    /// The opening book this player opens each game with, by name (MAGPIE
+    /// 0.1.6, see [`crate::opening_book`]), or `None` for none. Stated by every
+    /// player, null when it has none; its bytes are pinned in `expected_data`
+    /// (role `book`). Only a games or game-pairs player has one: the server
+    /// refuses a book player for the other job types, and MAGPIE refuses a
+    /// book in their requests.
+    pub opening_book: Option<String>,
 }
 
 impl From<NamedPlayerConfig> for PlayerSpec {
@@ -178,6 +185,7 @@ impl From<NamedPlayerConfig> for PlayerSpec {
             sim_finish: c.sim_finish,
             lamc: c.lamc.map(|json| json.0),
             rlamc: c.rlamc.map(|json| json.0),
+            opening_book: c.opening_book.map(|json| json.0.name),
         }
     }
 }

@@ -1811,7 +1811,7 @@ mod contract_fixtures {
                 name: "NWL23".into(),
                 path: "lexica/NWL23.kwg".into(),
                 sha256: "3e74af98".into(),
-                tarball_date: "20251004".into(),
+                tarball_date: Some("20251004".into()),
                 bytes: 4_719_596,
                 sources: vec![crate::jobs::input_source("3e74af98")],
             }]),
@@ -1986,6 +1986,49 @@ mod contract_fixtures {
             }
         }
         assert_eq!(seen_on, (true, true, true), "a fixture turns each on");
+    }
+
+    /// C-15: every player in an assignment states `opening_book`, and no
+    /// fixture's player has one: a fixture is a task MAGPIE's tests run, and
+    /// no test machine holds a 1.3 GB book. A book's name is a string, and
+    /// its bytes an `expected_data` file of role `book` with no tarball and
+    /// no source, which is what an assignment carries for one (`I-BOOK-*`).
+    #[test]
+    fn every_player_states_its_opening_book() {
+        for (name, fixture) in [
+            ("games", include_str!("../../../contract-fixtures/assignment-games.json")),
+            ("opening-rack", include_str!("../../../contract-fixtures/assignment-opening-rack.json")),
+            ("opening-rack-candidates", OPENING_RACK_CANDIDATES_ASSIGNMENT),
+            ("leave-generation", include_str!("../../../contract-fixtures/assignment-leave-generation.json")),
+            ("game-pairs", GAME_PAIRS_ASSIGNMENT),
+            ("anon-uuid", ANON_UUID_ASSIGNMENT),
+        ] {
+            let value: Value = serde_json::from_str(fixture).unwrap();
+            let request = &value["task_request"];
+            let players = request.as_object().unwrap().iter().filter(|(k, _)| k.starts_with("player"));
+            for (seat, player) in players {
+                assert!(player.get("opening_book").is_some_and(Value::is_null), "{name} {seat}");
+            }
+        }
+
+        let book = crate::opening_book::OpeningBookPin::from(&crate::opening_book::BOOKS[0]);
+        let file = crate::jobs::ExpectedFile {
+            role: crate::opening_book::ROLE.into(),
+            name: book.name.clone(),
+            path: book.path(),
+            sha256: book.sha256.clone(),
+            tarball_date: None,
+            bytes: book.bytes,
+            sources: Vec::new(),
+        };
+        assert_eq!(
+            serde_json::to_value(file).unwrap(),
+            json!({
+                "role": "book", "name": "CSW24", "path": "books/CSW24.obk",
+                "sha256": crate::opening_book::BOOKS[0].sha256, "tarball_date": null,
+                "bytes": 1_305_489_072_i64, "sources": [],
+            })
+        );
     }
 
     /// C-12: a decline at the time limit is a token and its reason alone.

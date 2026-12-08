@@ -22,6 +22,7 @@ pub mod jobstats;
 pub mod magpie;
 pub mod magpie_defaults;
 pub mod models;
+pub mod opening_book;
 pub mod ratelimit;
 pub mod ratings;
 pub mod rollout_search;

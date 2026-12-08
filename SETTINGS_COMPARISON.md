@@ -272,6 +272,20 @@ The time-limit default RLAMC sets on the CLI (180 seconds) does not apply: a
 simmer's `time_limit_secs` is always 0 in birdtest, so its results do not
 depend on the machine that ran it.
 
+### Opening books and inference carry-over (MAGPIE 0.1.6)
+
+MAGPIE main also added opening books and inference carry-over. A player may
+open with a book (migration `0006_opening_book.sql`, contract in
+[`opening_book.rs`](backend/src/opening_book.rs)); carry-over is not a setting
+yet, and `contribute` plays every task with it off, as every job so far was
+played.
+
+| MAGPIE argument(s) | Status | birdtest |
+|---|---|---|
+| `book`, `book1`, `book2` | Stored | `player_configs.opening_book`, null for none, for any player of a games or pairs job: the published book for the config's lexicon, pinned at creation by release, sha256 and size. Stated per player as `opening_book` (the book's name) |
+| `obook` | Derived | `contribute` loads the book a player names, once its bytes match the `book` file the claim pins; one book a game, so a job's two players with books have the same one |
+| `icarry` | Forced off | MAGPIE's default is on, but no job so far was played with it: `contribute` turns it off in every task until birdtest can state it |
+
 ## Settings birdtest accounts for incorrectly
 
 All of these are covered by a column. What was wrong is how the column was
@@ -535,6 +549,7 @@ Every label is in Title Case, and the player-config form uses the same names, wi
 | 7 | Uses Inference ("no" for a static player) | `use_inference` | `si1`/`si2` (`sinfer`) | static players, opening-rack jobs (Fix 2) |
 | 8 | Uses Preendgame ("yes (bag ≤ 2)" or "no"; no without the endgame) | `peg_max_bag` | `pegbag1`/`pegbag2` | opening-rack jobs; leave jobs |
 | 9 | Uses Endgame ("yes (6 plies)" or "no") | `endgame_plies` | `eplies1`/`eplies2` | opening-rack jobs; leave jobs (they refuse a player that solves) |
+| 9a | Opening Book ("CSW24 (book-CSW24-20261206)" or "none"), a key row listed only when a player has one | `opening_book` | `book1`/`book2` on `obook` | opening-rack jobs; leave jobs (they refuse a player with one) |
 | 10 | Win % Model | `winpct_id` | `winpct` | static players |
 | 11 | Maximum Total Iterations | `max_iterations` | `i1`/`i2` (`iterations`) | static players |
 | 12 | Movegens per Move ("—" for no budget) | `movegens_per_move` | `mb1`/`mb2` (`movebudget`) | jobs where no player simulates or solves: a static player generates once a move |
@@ -640,6 +655,7 @@ type:
 | `lamc1`, `lamc2`, `lamc`, `lamc*` | Player 23b |
 | `rlamc1`, `rlamc2`, `rlamc`, `rlamc*` | Player 23c |
 | `apstaticbag` | Job 14a |
+| `book1`, `book2`, `book` | Player 9a |
 | `mmargin` | Player 23 |
 | `pegtopk1`, `pegtopk2` | Player 24 |
 | `pegstride1`, `pegstride2` | Player 25 |

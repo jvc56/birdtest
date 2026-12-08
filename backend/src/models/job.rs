@@ -232,6 +232,9 @@ pub struct PlayerConfig {
     pub sim_finish: Option<bool>,
     pub lamc: Option<sqlx::types::Json<crate::rollout_search::Lamc>>,
     pub rlamc: Option<sqlx::types::Json<crate::rollout_search::Rlamc>>,
+    /// The opening book the player opens each game with (MAGPIE 0.1.6; see
+    /// [`crate::opening_book`]), pinned at creation; `None` for none.
+    pub opening_book: Option<sqlx::types::Json<crate::opening_book::OpeningBookPin>>,
     /// `None` once the admin who created it has been deleted.
     pub created_by: Option<Uuid>,
     pub created_at: DateTime<Utc>,

@@ -67,6 +67,9 @@
   // endgame is the switch for both: the pre-endgame scores its emptier
   // scenarios with endgame solves, so it cannot run without one.
   let solveEndgame = false;
+  // Its first move of each game from the opening book published for its
+  // lexicon (MAGPIE 0.1.6), for games and game-pairs jobs.
+  let openingBook = false;
   // MAGPIE's own `eplies` default. The server has none to fill in: the depth
   // is the endgame's switch (0 is off), so the form always states it.
   let endgamePlies = 6;
@@ -214,6 +217,7 @@
         // 0 solves nothing. The pre-endgame's settings are stated only when it
         // runs, and the nested ones only with nested lookahead: the server
         // refuses a setting nothing would read.
+        opening_book: openingBook,
         endgame_plies: solveEndgame ? endgamePlies : 0,
         peg_max_bag: peg ? pegMaxBag : 0,
         peg_stage_top_k: peg ? listField(pegStageTopK, 'PEG Schedule') : null,
@@ -501,6 +505,23 @@
         : 'Which play is made: the top one by this.'}
     </p>
   </div>
+
+  <fieldset class="space-y-3 rounded border p-3" data-testid="opening-book">
+    <legend class="px-1 text-sm font-medium">Opening Book</legend>
+    <label class="flex items-center gap-2 text-sm">
+      <input type="checkbox" bind:checked={openingBook} />
+      Opens with the Opening Book (-book1)
+    </label>
+    <p class="text-xs text-muted-foreground">
+      On each game's first turn, with a full rack on an empty board, the player makes the best
+      play of the opening book published for its lexicon instead of generating or simulating
+      one; after that it plays as set below. Only lexica with a published book take it. The
+      config pins the book's bytes, and contributors install it with
+      <code>./download_data.sh --book</code> (CSW24's is 1.3&nbsp;GB). For games and game-pairs
+      jobs on the board, letter distribution, bingo bonus and variant the book was made for;
+      it needs MAGPIE {ROLLOUT_MIN_MAGPIE} or later.
+    </p>
+  </fieldset>
 
   <fieldset class="space-y-3 rounded border p-3">
     <legend class="px-1 text-sm font-medium">Endgame and Preendgame</legend>
