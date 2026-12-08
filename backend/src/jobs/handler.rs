@@ -121,6 +121,22 @@ pub struct PlayerSpec {
     pub peg_nested_cand_caps: Option<Vec<i32>>,
     pub peg_nested_max_depth: Option<i32>,
     pub peg_nested_strides: Option<Vec<i32>>,
+    /// How a simmer's rollouts choose their plays (MAGPIE 0.2.0, see
+    /// [`crate::rollout_search`]): the rollout finish (`-sfinish1`), LAMC and
+    /// RLAMC. Simulation settings, so null for a static player and stated by
+    /// every simmer, each search `{"enabled": false}` when off and with every
+    /// one of its settings when on. MAGPIE before 0.2.0 ignores them and plays
+    /// with all three off; a job that turns one on has 0.2.0 as its floor.
+    pub sim_finish: Option<bool>,
+    pub lamc: Option<crate::rollout_search::Lamc>,
+    pub rlamc: Option<crate::rollout_search::Rlamc>,
+    /// The opening book this player opens each game with, by name (MAGPIE
+    /// 0.2.0, see [`crate::opening_book`]), or `None` for none. Stated by every
+    /// player, null when it has none; its bytes are pinned in `expected_data`
+    /// (role `book`). Only a games or game-pairs player has one: the server
+    /// refuses a book player for the other job types, and MAGPIE refuses a
+    /// book in their requests.
+    pub opening_book: Option<String>,
 }
 
 impl From<NamedPlayerConfig> for PlayerSpec {
@@ -166,6 +182,10 @@ impl From<NamedPlayerConfig> for PlayerSpec {
             peg_nested_cand_caps: c.peg_nested_cand_caps,
             peg_nested_max_depth: c.peg_nested_max_depth,
             peg_nested_strides: c.peg_nested_strides,
+            sim_finish: c.sim_finish,
+            lamc: c.lamc.map(|json| json.0),
+            rlamc: c.rlamc.map(|json| json.0),
+            opening_book: c.opening_book.map(|json| json.0.name),
         }
     }
 }
@@ -267,6 +287,12 @@ pub struct GameRequest {
     /// parallel. Stated, like every setting, so no worker's build supplies its
     /// own; it changes nothing for static players.
     pub threading_mode: String,
+    /// Until the bag holds this many tiles or fewer, both players play the
+    /// top static-equity play (MAGPIE 0.2.0's `-apstaticbag`), so a pair
+    /// reaches the same late position before its players' choices differ. The
+    /// job's, 0 (never) unless it says otherwise; a job above 0 has 0.2.0 as
+    /// its floor. Stated on games and pairs requests only.
+    pub autoplay_static_bag: i32,
     pub player1: PlayerSpec,
     pub player2: PlayerSpec,
 }

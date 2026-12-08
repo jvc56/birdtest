@@ -277,6 +277,9 @@ struct GamesSettings {
     capture_first_divergence: bool,
     /// `igp` or `pgp`: how MAGPIE spends its threads on a task.
     threading_mode: String,
+    /// Until the bag holds this many tiles or fewer, both players play the
+    /// top static-equity play; 0 is never.
+    autoplay_static_bag: i32,
 }
 
 /// The lexicon and wordmap setting are the player's, and shown with it.
@@ -330,6 +333,12 @@ struct PlayerSettings {
     peg_nested_cand_caps: Option<Vec<i32>>,
     peg_nested_max_depth: Option<i32>,
     peg_nested_strides: Option<Vec<i32>>,
+    /// The rollout finish, LAMC and RLAMC: null for a static player.
+    sim_finish: Option<bool>,
+    lamc: Option<crate::rollout_search::Lamc>,
+    rlamc: Option<crate::rollout_search::Rlamc>,
+    /// The opening book the player opens each game with, or null.
+    opening_book: Option<crate::opening_book::OpeningBookPin>,
 }
 
 fn no_role(role: &&'static str) -> bool {
@@ -377,6 +386,10 @@ impl PlayerSettings {
             peg_nested_cand_caps: c.peg_nested_cand_caps,
             peg_nested_max_depth: c.peg_nested_max_depth,
             peg_nested_strides: c.peg_nested_strides,
+            sim_finish: c.sim_finish,
+            lamc: c.lamc.map(|json| json.0),
+            rlamc: c.rlamc.map(|json| json.0),
+            opening_book: c.opening_book.map(|json| json.0),
         }
     }
 }
@@ -468,6 +481,7 @@ async fn job_config(
                 capture_positions: c.capture_positions,
                 capture_first_divergence: false,
                 threading_mode: c.threading_mode,
+                autoplay_static_bag: c.autoplay_static_bag,
             });
         }
         JobType::GamePairs => {
@@ -487,6 +501,7 @@ async fn job_config(
                 capture_positions: c.capture_positions,
                 capture_first_divergence: c.capture_first_divergence,
                 threading_mode: c.threading_mode,
+                autoplay_static_bag: c.autoplay_static_bag,
             });
         }
         JobType::OpeningRack => {

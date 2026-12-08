@@ -217,6 +217,9 @@ async fn update_min_magpie_version(
         reissuing.unwrap_or(1),
         floor,
     );
+    // And one that plays MAGPIE 0.2.0's rollout settings, that build.
+    let (players, static_bag) = job_rollout_settings(&mut tx, id).await?;
+    let err = rollout_floor_problem(&mut tx, err, &players, static_bag, floor).await?;
     if !err.fields.is_empty() {
         return Err(err);
     }
@@ -820,6 +823,25 @@ struct CreatePlayerConfigBody {
     peg_nested_max_depth: Option<i32>,
     #[serde(default)]
     peg_nested_strides: Option<Vec<i32>>,
+    /// How a simmer's rollouts choose their plays (MAGPIE 0.2.0): the rollout
+    /// finish, and LAMC and RLAMC, each `{"enabled": false}` or
+    /// `{"enabled": true, ...}` with any of its settings (the rest MAGPIE's
+    /// defaults). Simulation settings: absent or null for a static player,
+    /// and off for a simmer that leaves them out. Read as JSON and checked by
+    /// [`crate::rollout_search::resolve`], so a bad value is refused on its
+    /// own field (`lamc.pool_size`) rather than as an unreadable body.
+    #[serde(default)]
+    sim_finish: Option<bool>,
+    #[serde(default)]
+    lamc: Option<serde_json::Value>,
+    #[serde(default)]
+    rlamc: Option<serde_json::Value>,
+    /// Whether the player opens each game with the opening book's best play
+    /// for its rack (MAGPIE 0.2.0): the published book for its lexicon
+    /// ([`crate::opening_book::BOOKS`]), pinned on the config. Absent or false
+    /// is none. For games and game-pairs jobs; static or simming alike.
+    #[serde(default)]
+    opening_book: Option<bool>,
 }
 
 /// A player config's endgame and pre-endgame settings as the row stores them.
@@ -1045,7 +1067,10 @@ async fn create_player_config(
         || body.inference_margin.is_some()
         || body.utility_w_winpct.is_some()
         || body.utility_w_spread.is_some()
-        || body.utility_spread_scale.is_some();
+        || body.utility_spread_scale.is_some()
+        || body.sim_finish.is_some()
+        || body.lamc.as_ref().is_some_and(|v| !v.is_null())
+        || body.rlamc.as_ref().is_some_and(|v| !v.is_null());
     if states_simulation && !simming {
         return Err(AppError::bad_request("player settings are invalid")
             .with_field("num_plies", "a simming player must simulate at least 1 ply"));
@@ -1083,6 +1108,22 @@ async fn create_player_config(
             return Err(err);
         }
     }
+    // A simmer states its rollout search, off unless it asks for one; a
+    // static player states none of it (refused above).
+    let rollout = if simming {
+        let (err, rollout) = crate::rollout_search::resolve(
+            AppError::bad_request("player settings are invalid"),
+            body.sim_finish,
+            body.lamc.as_ref(),
+            body.rlamc.as_ref(),
+        );
+        if !err.fields.is_empty() {
+            return Err(err);
+        }
+        Some(rollout)
+    } else {
+        None
+    };
     match (simming, &winpct) {
         (true, None) => {
             return Err(AppError::bad_request(
@@ -1101,6 +1142,24 @@ async fn create_player_config(
     // refuses a pairing from two different letter distributions.
     crate::compat::validate_lexicon_and_leaves(&kwg, &klv)?;
 
+    // The book is the one published for the lexicon, pinned now: a book
+    // released later does not change what this config plays.
+    let opening_book = if body.opening_book == Some(true) {
+        let Some(book) = crate::opening_book::for_lexicon(&kwg) else {
+            let published: Vec<_> = crate::opening_book::BOOKS.iter().map(|b| b.lexicon).collect();
+            return Err(AppError::bad_request("player settings are invalid").with_field(
+                "opening_book",
+                format!(
+                    "no opening book is published for {kwg} (there is one for {})",
+                    published.join(", ")
+                ),
+            ));
+        };
+        Some(sqlx::types::Json(crate::opening_book::OpeningBookPin::from(book)))
+    } else {
+        None
+    };
+
     // Every setting a request states is written into the row now, from
     // MAGPIE's defaults where the body leaves it out, so a task built from this
     // config means the same thing on every MAGPIE release (see
@@ -1115,8 +1174,17 @@ async fn create_player_config(
     let movegen_margin = body.movegen_margin.unwrap_or(defaults::MOVEGEN_MARGIN);
     let stopping_pct = simming.then(|| body.stopping_pct.unwrap_or(defaults::STOPPING_PCT));
     let use_inference = simming.then(|| body.use_inference.unwrap_or(defaults::USE_INFERENCE));
-    let min_play_iterations =
-        simming.then(|| body.min_play_iterations.unwrap_or(defaults::MIN_PLAY_ITERATIONS));
+    // With RLAMC on, MAGPIE's CLI asks fewer rollouts of each play unless
+    // told otherwise (`config_set_sim_args_rlamc`): its rollouts are slow, and
+    // the standard minimum would keep the sim in round robin.
+    let rlamc_on = rollout.as_ref().is_some_and(|r| r.rlamc.enabled);
+    let min_play_iterations = simming.then(|| {
+        body.min_play_iterations.unwrap_or(if rlamc_on {
+            defaults::RLAMC_MIN_PLAY_ITERATIONS
+        } else {
+            defaults::MIN_PLAY_ITERATIONS
+        })
+    });
     let threshold = simming
         .then(|| body.threshold.clone().unwrap_or_else(|| defaults::THRESHOLD.to_string()));
     let sampling_rule = simming.then(|| {
@@ -1142,10 +1210,11 @@ async fn create_player_config(
               utility_spread_scale, movegen_margin, created_by,
               endgame_plies, peg_max_bag, peg_stage_top_k, peg_scenario_stride,
               peg_opp_model, peg_nested, peg_nested_cand_caps, peg_nested_max_depth,
-              peg_nested_strides, use_wit, movegens_per_move)
+              peg_nested_strides, use_wit, movegens_per_move, sim_finish, lamc, rlamc,
+              opening_book)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,
                  $18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,
-                 $37)
+                 $37,$38,$39,$40,$41)
          RETURNING *",
     )
     .bind(body.name.trim())
@@ -1196,6 +1265,10 @@ async fn create_player_config(
     // seconds and 122 MB for CSW24.
     .bind(body.use_wit.unwrap_or(false))
     .bind(body.movegens_per_move)
+    .bind(rollout.as_ref().map(|r| r.sim_finish))
+    .bind(rollout.as_ref().map(|r| sqlx::types::Json(r.lamc.clone())))
+    .bind(rollout.as_ref().map(|r| sqlx::types::Json(r.rlamc.clone())))
+    .bind(&opening_book)
     .fetch_one(&state.pool)
     .await
     .map_err(|e| match body.cloned_from_id {
@@ -1477,6 +1550,13 @@ struct CreateJobBody {
     /// `PATCH /api/admin/jobs/:id/time-limit`.
     #[serde(default)]
     max_task_seconds: Option<i32>,
+    /// A games or pairs job's `-apstaticbag` (MAGPIE 0.2.0): until the bag
+    /// holds this many tiles or fewer, both players play the top
+    /// static-equity play. 0 to [`crate::rollout_search::MAX_AUTOPLAY_STATIC_BAG`],
+    /// 0 (never) when left out; refused on any other job type, whose requests
+    /// carry none. Above 0 the job needs MAGPIE 0.2.0 ([`rollout_floor_problem`]).
+    #[serde(default)]
+    autoplay_static_bag: Option<i32>,
     #[serde(flatten)]
     config: JobTypeConfig,
 }
@@ -1861,7 +1941,9 @@ async fn insert_job(
     .fetch_one(&mut *tx)
     .await?;
 
-    insert_job_config(&mut *tx, &job, &body.config, plan.pair, letterdist_name).await?;
+    insert_job_config(&mut *tx, &job, &body.config, plan.pair, body.autoplay_static_bag, letterdist_name)
+        .await?;
+    opening_book_problem(&mut *tx, &job, letterdist_name).await?;
     refuse_one_name_for_two_files(&mut *tx, &job).await?;
     // MAGPIE builds a wordmap, and so a rack info table, for at most two
     // blanks (`cannot create WMP with more than 2 blanks`, an abort): a job
@@ -2015,6 +2097,82 @@ fn reissue_floor_problem(
     }
 }
 
+/// A job that plays any of MAGPIE 0.2.0's rollout settings -- a simming
+/// player's rollout finish, LAMC or RLAMC, or a games or pairs job's
+/// `autoplay_static_bag` above 0 -- needs that build: an older one ignores
+/// them and plays every task with all of them off, and nothing in its result
+/// would say so. So does a player's opening book, which an older build cannot
+/// check or play. Like [`reissue_floor_problem`], this refuses rather than
+/// raising the floor, at creation and when the floor is changed on its own;
+/// the creation form raises it for the admin. A job with all of them off plays
+/// the same on 0.1.5 and keeps whatever floor it is given.
+async fn rollout_floor_problem(
+    conn: &mut sqlx::PgConnection,
+    err: AppError,
+    player_config_ids: &[Uuid],
+    autoplay_static_bag: i32,
+    floor: crate::version::Version,
+) -> AppResult<AppError> {
+    use crate::rollout_search::{newer_build_uses, Lamc, Rlamc, MIN_MAGPIE_VERSION};
+    use sqlx::types::Json;
+    if floor >= MIN_MAGPIE_VERSION {
+        return Ok(err);
+    }
+    let mut uses = Vec::new();
+    if autoplay_static_bag > 0 {
+        uses.push(format!("autoplay_static_bag {autoplay_static_bag}"));
+    }
+    type Row = (String, Option<bool>, Option<Json<Lamc>>, Option<Json<Rlamc>>, bool);
+    let players = sqlx::query_as::<_, Row>(
+        "SELECT name, sim_finish, lamc, rlamc, opening_book IS NOT NULL
+         FROM player_configs WHERE id = ANY($1) ORDER BY name",
+    )
+    .bind(player_config_ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    for (name, sim_finish, lamc, rlamc, book) in players {
+        let mut used = newer_build_uses(sim_finish, lamc.as_ref().map(|j| &j.0), rlamc.as_ref().map(|j| &j.0));
+        if book {
+            used.push("opening book");
+        }
+        if !used.is_empty() {
+            uses.push(format!("{name}'s {}", used.join(" and ")));
+        }
+    }
+    if uses.is_empty() {
+        return Ok(err);
+    }
+    Ok(err.with_field(
+        "min_magpie_version",
+        format!(
+            "this job plays {}, which only MAGPIE {MIN_MAGPIE_VERSION} and later play (an older build \
+             plays without them, or cannot run the job): raise the job's oldest MAGPIE (now {floor}) \
+             first",
+            uses.join(", ")
+        ),
+    ))
+}
+
+/// A job's players and its `autoplay_static_bag` (0 for a job type without
+/// one), for [`rollout_floor_problem`] on a job already made.
+async fn job_rollout_settings(conn: &mut sqlx::PgConnection, job_id: Uuid) -> AppResult<(Vec<Uuid>, i32)> {
+    Ok(sqlx::query_as::<_, (Vec<Uuid>, i32)>(
+        "SELECT ARRAY[player1_config_id, player2_config_id], autoplay_static_bag
+         FROM job_game_config WHERE job_id = $1
+         UNION ALL
+         SELECT ARRAY[player1_config_id, player2_config_id], autoplay_static_bag
+         FROM job_game_pair_config WHERE job_id = $1
+         UNION ALL
+         SELECT ARRAY[player_config_id], 0 FROM job_opening_rack_config WHERE job_id = $1
+         UNION ALL
+         SELECT ARRAY[player_config_id], 0 FROM job_leave_config WHERE job_id = $1",
+    )
+    .bind(job_id)
+    .fetch_optional(conn)
+    .await?
+    .unwrap_or_default())
+}
+
 /// The largest bingo bonus a job may set; real variants use 0 to 50.
 const MAX_BINGO_BONUS: i32 = 500;
 
@@ -2111,6 +2269,17 @@ fn validate_job_body(body: &CreateJobBody) -> AppResult<()> {
                 "sim_cutoff",
                 "a leave job never simulates, so it has no cutoff: leave it out",
             );
+        }
+    }
+    if let Some(bag) = body.autoplay_static_bag {
+        let max = crate::rollout_search::MAX_AUTOPLAY_STATIC_BAG;
+        if !matches!(body.job_type, JobType::Games | JobType::GamePairs) {
+            err = err.with_field(
+                "autoplay_static_bag",
+                "only a games or game-pairs job plays its games from the start: leave it out",
+            );
+        } else if !(0..=max).contains(&bag) {
+            err = err.with_field("autoplay_static_bag", format!("must be between 0 (never) and {max}"));
         }
     }
     // Read loosely, a typo ("v1.6.0", "1") was 0.0.0: the lowest floor there
@@ -2478,6 +2647,85 @@ async fn validate_capture_play_cap(
     Ok(())
 }
 
+/// Only games and game-pairs players open with a book. An opening-rack job is
+/// what a book is made from, and a book would answer its racks instead of
+/// analysing them; a leave job's player plays to measure leaves. MAGPIE
+/// refuses a book in either's requests. Refused before the job's MAGPIE floor
+/// is checked, which a book would otherwise ask the admin to raise first.
+async fn refuse_book_player(conn: &mut sqlx::PgConnection, player_config_id: Uuid) -> AppResult<()> {
+    let book: Option<(String, sqlx::types::Json<crate::opening_book::OpeningBookPin>)> = sqlx::query_as(
+        "SELECT name, opening_book FROM player_configs WHERE id = $1 AND opening_book IS NOT NULL",
+    )
+    .bind(player_config_id)
+    .fetch_optional(conn)
+    .await?;
+    match book {
+        None => Ok(()),
+        Some((name, book)) => Err(AppError::bad_request(
+            "this job type's player cannot open with an opening book",
+        )
+        .with_field(
+            "player_config_id",
+            format!(
+                "{name} opens each game with the {} opening book, which only games and game-pairs \
+                 jobs play: choose a player without one",
+                book.name
+            ),
+        )),
+    }
+}
+
+/// A games or game-pairs job whose players' opening books cannot be played,
+/// refused at creation: every worker would fail every task.
+///
+/// - MAGPIE loads one book for a task, so two players who both use one use
+///   the same.
+/// - A book is made for a letter distribution, board, bingo bonus and
+///   variant, and MAGPIE refuses to play it in any other game. Its lexicon
+///   was checked when the config was made.
+async fn opening_book_problem(conn: &mut sqlx::PgConnection, job: &Job, letterdist_name: &str) -> AppResult<()> {
+    use crate::opening_book::OpeningBookPin;
+    let books = sqlx::query_as::<_, (String, sqlx::types::Json<OpeningBookPin>)>(
+        "SELECT pc.name, pc.opening_book
+         FROM player_configs pc
+         JOIN (SELECT unnest(ARRAY[player1_config_id, player2_config_id]) AS id
+               FROM job_game_config WHERE job_id = $1
+               UNION
+               SELECT unnest(ARRAY[player1_config_id, player2_config_id])
+               FROM job_game_pair_config WHERE job_id = $1) p ON p.id = pc.id
+         WHERE pc.opening_book IS NOT NULL
+         ORDER BY pc.name",
+    )
+    .bind(job.id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let Some((first_name, first)) = books.first() else {
+        return Ok(());
+    };
+    if let Some((other_name, other)) = books.iter().find(|(_, book)| book.0 != first.0) {
+        return Err(AppError::bad_request(format!(
+            "{first_name} opens with the {} opening book ({}) and {other_name} with the {} one ({}): \
+             MAGPIE plays one book in a game, so choose players with the same book, or one \
+             without",
+            first.name, first.release, other.name, other.release
+        )));
+    }
+    let layout: String = sqlx::query_scalar("SELECT name FROM input_data WHERE id = $1")
+        .bind(job.layout_id)
+        .fetch_one(&mut *conn)
+        .await?;
+    let mismatches = first.mismatches(letterdist_name, &layout, job.bingo_bonus, &job.variant);
+    if !mismatches.is_empty() {
+        return Err(AppError::bad_request(format!(
+            "{first_name} opens with the {} opening book, which was made for another game: this \
+             job has {}. MAGPIE refuses to play a book in a game it was not made for.",
+            first.name,
+            mismatches.join(", ")
+        )));
+    }
+    Ok(())
+}
+
 /// MAGPIE finds a file by its role and name, so a job cannot pin two
 /// different files under one: its two players on `NWL23.klv2` of two data
 /// releases -- the natural comparison after a MAGPIE-DATA update -- would have
@@ -2497,7 +2745,10 @@ async fn refuse_one_name_for_two_files(conn: &mut sqlx::PgConnection, job: &Job)
                 "this job would pin two different {} files named {:?} (from {} and {}): a worker \
                  finds a file by its name and can hold only one of them. Choose players whose \
                  files come from the same data release.",
-                file.role, file.name, file.tarball_date, other.tarball_date
+                file.role,
+                file.name,
+                file.tarball_date.as_deref().unwrap_or("a release"),
+                other.tarball_date.as_deref().unwrap_or("a release")
             )));
         }
     }
@@ -2647,11 +2898,28 @@ async fn insert_job_config(
     job: &Job,
     config: &JobTypeConfig,
     pair: Option<(Uuid, Uuid)>,
+    static_bag: Option<i32>,
     letterdist_name: &str,
 ) -> AppResult<()> {
     // The untagged config must actually match the declared job type, or the job
     // would exist with no config row and never dispatch anything.
     let mismatch = || AppError::bad_request("config fields do not match the requested job_type");
+
+    // Above 0 only for a games or pairs job: anything else refuses it.
+    let static_bag = static_bag.unwrap_or(crate::magpie_defaults::AUTOPLAY_STATIC_BAG);
+    if let Some((player1, player2)) = pair {
+        let err = rollout_floor_problem(
+            &mut *conn,
+            AppError::bad_request("the job's MAGPIE floor is too old for its settings"),
+            &[player1, player2],
+            static_bag,
+            job.min_magpie_version(),
+        )
+        .await?;
+        if !err.fields.is_empty() {
+            return Err(err);
+        }
+    }
 
     match (job.job_type, config) {
         (
@@ -2678,6 +2946,18 @@ async fn insert_job_config(
             .await?;
             validate_opening_rack_player(&mut *conn, *player_config_id, *max_results_per_rack)
                 .await?;
+            refuse_book_player(&mut *conn, *player_config_id).await?;
+            let err = rollout_floor_problem(
+                &mut *conn,
+                AppError::bad_request("the job's MAGPIE floor is too old for its player"),
+                &[*player_config_id],
+                0,
+                job.min_magpie_version(),
+            )
+            .await?;
+            if !err.fields.is_empty() {
+                return Err(err);
+            }
             // Counting the space is cheap -- a small dynamic-programming table
             // over the letter distribution -- and recording it here means the
             // scheduler can tell when the job is exhausted without re-deriving
@@ -2716,8 +2996,8 @@ async fn insert_job_config(
                 "INSERT INTO job_game_config
                      (job_id, player1_config_id,
                       player2_config_id, games_per_batch, test_enabled, min_games, max_games,
-                      confidence_pct, capture_positions, threading_mode)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+                      confidence_pct, capture_positions, threading_mode, autoplay_static_bag)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
             )
             .bind(job.id)
             .bind(player1_config_id).bind(player2_config_id)
@@ -2725,6 +3005,7 @@ async fn insert_job_config(
             .bind(test.confidence_pct)
             .bind(capture_positions)
             .bind(threading_mode)
+            .bind(static_bag)
             .execute(conn)
             .await?;
         }
@@ -2741,8 +3022,9 @@ async fn insert_job_config(
                 "INSERT INTO job_game_pair_config
                      (job_id, player1_config_id,
                       player2_config_id, pairs_per_batch, test_enabled, min_pairs, max_pairs,
-                      confidence_pct, capture_positions, capture_first_divergence, threading_mode)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
+                      confidence_pct, capture_positions, capture_first_divergence, threading_mode,
+                      autoplay_static_bag)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
             )
             .bind(job.id)
             .bind(player1_config_id).bind(player2_config_id)
@@ -2751,6 +3033,7 @@ async fn insert_job_config(
             .bind(capture_positions)
             .bind(capture_first_divergence)
             .bind(threading_mode)
+            .bind(static_bag)
             .execute(conn)
             .await?;
         }
@@ -2761,6 +3044,7 @@ async fn insert_job_config(
             },
         ) => {
             validate_leave_player(&mut *conn, *player_config_id, letterdist_name).await?;
+            refuse_book_player(&mut *conn, *player_config_id).await?;
             // Every generation seeds and hands out full racks over the pinned
             // distribution, so one whose racks cannot be spelt is refused now
             // rather than at the first claim.

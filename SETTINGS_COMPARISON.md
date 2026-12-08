@@ -246,6 +246,46 @@ The 82 "Not stored" rows break down as follows:
 | 178 | `VERSION` | `version` | command | Recorded | Not a setting. Each claim records the worker's version in `task_claims.magpie_version` ([L932](backend/migrations/0001_initial.sql#L932)); each job sets a floor in `jobs.min_magpie_*` ([L441](backend/migrations/0001_initial.sql#L441)). |
 | 179 | `BUILDERS` | `builders` | command | Recorded | Not a setting. The server asks its own MAGPIE and records the answer in `derived_data.builder` ([L314](backend/migrations/0001_initial.sql#L314)). |
 
+### Rollout search and the static opening (MAGPIE 0.2.0)
+
+MAGPIE main added the rollout finish, LAMC, RLAMC and the static opening after
+the commit the list above counts, and `contribute` forced them off until
+birdtest stated them (migration `0005_rollout_search.sql`, contract in
+[`rollout_search.rs`](backend/src/rollout_search.rs)). Each is now stored and
+stated on every request it applies to, and a job that turns any of them on
+needs a MAGPIE floor of at least 0.2.0. Defaults are in
+[`magpie_defaults.rs`](backend/src/magpie_defaults.rs), each beside the MAGPIE
+constant it copies; bounds are the CLI's (`config_load_lamc`,
+`config_load_rlamc`, `config_load_rollout_search`).
+
+| MAGPIE argument(s) | Status | birdtest |
+|---|---|---|
+| `sfinish`, `sfinish1`, `sfinish2` | Stored | `player_configs.sim_finish`, null for a static player. `false` unless the config says otherwise: the CLI's default is on, but every simmer before 0.2.0 played with it off (`contribute` forced it), so the backfill and the default keep that |
+| `lamc`, `lamc1`, `lamc2` | Stored | `player_configs.lamc` (JSONB) `enabled`, null for a static player |
+| `lamcpool`, `lamckeep`, `lamcseed`, `lamcshallow`, `lamcrounds`, `lamcstable`, `lamcexplore`, `lamcuniverse`, `lamcevaluated`, `lamcmaxbag`, `lamcfinal`, `lamcfinalstatic`, `lamcrefine`, `lamctwins`, `lamclength`, `lamcbeta`, `lamcfeatures` | Stored | `player_configs.lamc`'s `pool_size`, `keep`, `seed_plays`, `shallow_samples`, `max_rounds`, `stable_rounds`, `explore_share`, `max_universe`, `max_evaluated`, `max_bag`, `num_finalists`, `static_finalists`, `refine`, `skip_twins`, `length_scale`, `ucb_beta`, `features` (lower-case names). Run-wide on the CLI; birdtest states them per player, and only when that player's LAMC is on. With RLAMC on too, `max_rounds` and `max_evaluated` default to 24 and 256, as the CLI sets them. The CLI does not hold `keep` to `pool_size` (`lamc.c` clamps it), so neither does birdtest |
+| `rlamc`, `rlamc1`, `rlamc2` | Stored | `player_configs.rlamc` (JSONB) `enabled`, null for a static player; on, a simmer's `min_play_iterations` defaults to 50 (`RLAMC_DEFAULT_SIM_MIN_PLAY_ITERATIONS`) rather than 500 |
+| `rlamcdepth`, `rlamcpeg` | Stored | `player_configs.rlamc`'s `depth` (1 to 4) and `pre_endgame` |
+| `rlamcplies`, `rlamck`, `rlamcsamples`, `rlamchorizon`, `rlamcmargin`, `rlamccache`, `rlamcsearch`, `rlamcpool`, `rlamcrounds`, `rlamcfinish` | Stored | Each of `player_configs.rlamc`'s `levels`, one per depth: `last_ply`, `num_candidates`, `num_samples`, `horizon_plies`, `margin`, `decision_cache`, `search` (`lamc` or `topk`), `pool_size`, `rounds`, `finish`. The CLI takes up to `depth` levels and repeats the last; birdtest states exactly `depth` |
+| `apstaticbag` | Stored | `job_game_config.autoplay_static_bag` and `job_game_pair_config.autoplay_static_bag`, 0 (never) by default and at most 100 (the CLI takes up to 1000, but no bag holds more than 100 tiles), stated on every games and pairs request. Opening-rack and leave requests state none |
+
+The time-limit default RLAMC sets on the CLI (180 seconds) does not apply: a
+simmer's `time_limit_secs` is always 0 in birdtest, so its results do not
+depend on the machine that ran it.
+
+### Opening books and inference carry-over (MAGPIE 0.2.0)
+
+MAGPIE main also added opening books and inference carry-over. A player may
+open with a book (migration `0006_opening_book.sql`, contract in
+[`opening_book.rs`](backend/src/opening_book.rs)); carry-over is not a setting
+yet, and `contribute` plays every task with it off, as every job so far was
+played.
+
+| MAGPIE argument(s) | Status | birdtest |
+|---|---|---|
+| `book`, `book1`, `book2` | Stored | `player_configs.opening_book`, null for none, for any player of a games or pairs job: the published book for the config's lexicon, pinned at creation by release, sha256 and size. Stated per player as `opening_book` (the book's name) |
+| `obook` | Derived | `contribute` loads the book a player names, once its bytes match the `book` file the claim pins; one book a game, so a job's two players with books have the same one |
+| `icarry` | Forced off | MAGPIE's default is on, but no job so far was played with it: `contribute` turns it off in every task until birdtest can state it |
+
 ## Settings birdtest accounts for incorrectly
 
 All of these are covered by a column. What was wrong is how the column was
@@ -456,6 +496,7 @@ the same names.
 | 12 | Generations | leave | `cardinality(target_rack_counts)` | `leavegen` |
 | 13 | Target Per Rack | leave | `target_rack_counts` | `leavegen` targets |
 | 14 | Sim Cutoff | games, pairs, opening racks | `jobs.sim_cutoff` | `cutoff` |
+| 14a | Static Opening ("no", or "until bag ≤ 10") | games, pairs | `autoplay_static_bag` | `apstaticbag` (MAGPIE 0.2.0) |
 | 15 | Minimum Games / Minimum Pairs | games, pairs with the test on | `min_games` / `min_pairs` | n/a |
 | 16 | Games Per Task / Pairs Per Task | games, pairs, leave | `games_per_batch` / `pairs_per_batch` / `num_iterations` | `autoplay <num_games>`; leave: game cap per task |
 | 17 | Racks Per Task | opening racks, leave | `racks_per_batch` / `racks_per_task` | `rack` batch; `leave_requests.forced_racks` |
@@ -508,6 +549,7 @@ Every label is in Title Case, and the player-config form uses the same names, wi
 | 7 | Uses Inference ("no" for a static player) | `use_inference` | `si1`/`si2` (`sinfer`) | static players, opening-rack jobs (Fix 2) |
 | 8 | Uses Preendgame ("yes (bag ≤ 2)" or "no"; no without the endgame) | `peg_max_bag` | `pegbag1`/`pegbag2` | opening-rack jobs; leave jobs |
 | 9 | Uses Endgame ("yes (6 plies)" or "no") | `endgame_plies` | `eplies1`/`eplies2` | opening-rack jobs; leave jobs (they refuse a player that solves) |
+| 9a | Opening Book ("CSW24 (book-CSW24-20261206)" or "none"), a key row listed only when a player has one | `opening_book` | `book1`/`book2` on `obook` | opening-rack jobs; leave jobs (they refuse a player with one) |
 | 10 | Win % Model | `winpct_id` | `winpct` | static players |
 | 11 | Maximum Total Iterations | `max_iterations` | `i1`/`i2` (`iterations`) | static players |
 | 12 | Movegens per Move ("—" for no budget) | `movegens_per_move` | `mb1`/`mb2` (`movebudget`) | jobs where no player simulates or solves: a static player generates once a move |
@@ -522,6 +564,9 @@ Every label is in Title Case, and the player-config form uses the same names, wi
 | 21 | Spread Utility Weight | `utility_w_spread` | `uspread1`/`uspread2` (`uspread`) | static players |
 | 22 | Spread Utility Scale | `utility_spread_scale` | `uspreadscale1`/`uspreadscale2` (`uspreadscale`) | static players |
 | 23 | Time Limit (Seconds) | `time_limit_secs` | `tl1`/`tl2` (`tlim`) | static players (always 0 for a simmer) |
+| 23a | Rollout Finish | `sim_finish` | `sfinish1`/`sfinish2` | static players |
+| 23b | LAMC, then its 17 settings ("LAMC Pool Size" ... "LAMC Features"), those listed only when a player has LAMC on | `lamc` | `lamc1`/`lamc2`, `lamc*` | static players; players with LAMC off |
+| 23c | RLAMC, then its depth, pre-endgame and each level setting ("RLAMC Search", "RLAMC Last Ply", ...: every level's value in order, "lamc, topk"), those listed only when a player has RLAMC on | `rlamc` | `rlamc1`/`rlamc2`, `rlamc*` | static players; players with RLAMC off |
 | 24 | Movegen Margin ("—" unless the recorder is `equity`) | `movegen_margin` | `mmargin` | every job but an opening-rack static analysis |
 | 25 | PEG Schedule | `peg_stage_top_k` | `pegtopk1`/`pegtopk2` | players without the pre-endgame; opening-rack and leave jobs |
 | 26 | PEG Stride | `peg_scenario_stride` | `pegstride1`/`pegstride2` | the same |
@@ -606,6 +651,11 @@ type:
 | `uspread1`, `uspread2`, `uspread` | Player 20 |
 | `uspreadscale1`, `uspreadscale2`, `uspreadscale` | Player 21 |
 | `tl1`, `tl2`, `tlim` | Player 22 |
+| `sfinish1`, `sfinish2`, `sfinish` | Player 23a |
+| `lamc1`, `lamc2`, `lamc`, `lamc*` | Player 23b |
+| `rlamc1`, `rlamc2`, `rlamc`, `rlamc*` | Player 23c |
+| `apstaticbag` | Job 14a |
+| `book1`, `book2`, `book` | Player 9a |
 | `mmargin` | Player 23 |
 | `pegtopk1`, `pegtopk2` | Player 24 |
 | `pegstride1`, `pegstride2` | Player 25 |

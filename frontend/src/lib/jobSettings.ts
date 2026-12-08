@@ -6,6 +6,17 @@
  */
 import type { JobType } from '$lib/api';
 import { computeTime, jobTypeLabel, targetsText } from '$lib/format';
+import {
+  LAMC_FLAGS,
+  LAMC_NUMBERS,
+  RLAMC_LEVEL_NUMBERS,
+  rolloutSummary,
+  type Lamc,
+  type LamcSettings,
+  type OpeningBook,
+  type Rlamc,
+  type RlamcLevel
+} from '$lib/rolloutSearch';
 
 export interface PlayerSettings {
   /** Its part in a job ("player 1"); absent for a config read on its own. */
@@ -51,6 +62,15 @@ export interface PlayerSettings {
   peg_nested_cand_caps: number[] | null;
   peg_nested_max_depth: number | null;
   peg_nested_strides: number[] | null;
+  /**
+   * How a simmer's rollouts choose their plays (MAGPIE 0.2.0): null for a
+   * static player; each search `{ enabled: false }` or on with every setting.
+   */
+  sim_finish: boolean | null;
+  lamc: Lamc | null;
+  rlamc: Rlamc | null;
+  /** The opening book it opens each game with (MAGPIE 0.2.0), or null. */
+  opening_book: OpeningBook | null;
 }
 
 /** A player config as anyone may read it (`GET /api/player-configs`). */
@@ -92,6 +112,11 @@ export interface JobConfig {
      * simulation, `pgp` plays games in parallel. Matters only to a simmer.
      */
     threading_mode: 'igp' | 'pgp';
+    /**
+     * Until the bag holds this many tiles or fewer, both players play the
+     * top static-equity play (MAGPIE 0.2.0); 0 is never.
+     */
+    autoplay_static_bag: number;
   };
   opening_racks?: {
     racks_per_batch: number;
@@ -155,16 +180,20 @@ export function playerSummary(p: PlayerSettings, unused: ReadonlySet<string> = N
     if (p.max_iterations !== null) parts.push(`${p.max_iterations.toLocaleString()} iterations`);
     if (p.stopping_pct !== null) parts.push(`stops at ${p.stopping_pct}%`);
     if (p.use_inference && !unused.has('use_inference')) parts.push('inference');
+    const rollouts = rolloutSummary(p);
+    if (rollouts) parts.push(rollouts);
     search = parts.join(', ');
   }
   const budget =
     p.movegens_per_move && !unused.has('movegens_per_move')
       ? [`${p.movegens_per_move.toLocaleString()} movegens a move`]
       : [];
-  if (unused.has('endgame') || !solves(p)) return [search, ...budget].join(' · ');
+  // Its first move, which comes before the rest of the game's search.
+  const book = p.opening_book && !unused.has('opening_book') ? [`${p.opening_book.name} opening book`] : [];
+  if (unused.has('endgame') || !solves(p)) return [...book, search, ...budget].join(' · ');
   const solving = [`${p.endgame_plies}-ply endgame`];
   if (p.peg_max_bag > 0) solving.push(`PEG ≤${p.peg_max_bag}`);
-  return [search, ...solving, ...budget].join(' · ');
+  return [...book, search, ...solving, ...budget].join(' · ');
 }
 
 /** One of a job's settings. `id` names the setting whatever its label says. */
@@ -235,6 +264,7 @@ export function jobSettings(c: JobConfig): JobSetting[] {
   }
   if (!l) rows.push(setting('sim_cutoff', 'Sim Cutoff', show(c.job.sim_cutoff)));
   if (g) rows.push(setting('threading_mode', 'Threading', threadingText(g.threading_mode)));
+  if (g) rows.push(setting('autoplay_static_bag', 'Static Opening', staticBagText(g.autoplay_static_bag)));
   if (g?.test_enabled) rows.push(setting('min_units', `Minimum ${units}`, show(g.min_units)));
   if (g) rows.push(setting('per_batch', `${units} Per Task`, show(g.per_batch)));
   if (l) rows.push(setting('num_iterations', 'Games Per Task', show(l.num_iterations)));
@@ -257,6 +287,11 @@ export function threadingText(mode: string): string {
   return show(mode);
 }
 
+/** A games or pairs job's static opening: "no", or the bag it plays statically down to. */
+export function staticBagText(bag: number): string {
+  return bag > 0 ? `until bag ≤ ${bag}` : 'no';
+}
+
 /** A player setting as the table lists it. */
 interface PlayerRowSpec {
   /** Names the setting whatever its label says. */
@@ -267,6 +302,8 @@ interface PlayerRowSpec {
   key?: true;
   /** A simulation setting: "—" for a static player, hidden when all are. */
   sim?: true;
+  /** Listed only when one of the players has this on (a LAMC or RLAMC setting). */
+  when?: (p: PlayerSettings) => boolean;
 }
 
 const list = (values: number[] | null) => (values ? values.join(', ') : '—');
@@ -274,6 +311,60 @@ const field =
   (k: keyof PlayerSettings) =>
   (p: PlayerSettings): string =>
     show(p[k] as Value);
+
+const lamcOn = (p: PlayerSettings) => p.lamc?.enabled === true;
+const rlamcOn = (p: PlayerSettings) => p.rlamc?.enabled === true;
+const lamcValue =
+  (k: keyof LamcSettings) =>
+  (p: PlayerSettings): string => {
+    if (!p.lamc?.enabled) return '—';
+    const v = p.lamc[k];
+    return Array.isArray(v) ? v.join(', ') : show(v);
+  };
+/** One RLAMC setting of every level, in level order. */
+const levelValues =
+  (k: keyof RlamcLevel) =>
+  (p: PlayerSettings): string =>
+    p.rlamc?.enabled ? p.rlamc.levels.map((level) => show(level[k])).join(', ') : '—';
+
+/**
+ * The rollout finish, LAMC and RLAMC (MAGPIE 0.2.0), simulation rows. A
+ * search's own settings are listed only when one of the players has it on,
+ * "—" for one that does not; an RLAMC level setting lists every level's
+ * value in order.
+ */
+const ROLLOUT_ROWS: PlayerRowSpec[] = [
+  { id: 'sim_finish', label: 'Rollout Finish', value: field('sim_finish'), sim: true },
+  { id: 'lamc', label: 'LAMC', value: (p) => (p.num_plies === 0 ? '—' : show(lamcOn(p))), sim: true },
+  ...LAMC_NUMBERS.map(
+    (f): PlayerRowSpec => ({ id: `lamc_${f.key}`, label: `LAMC ${f.label}`, value: lamcValue(f.key), sim: true, when: lamcOn })
+  ),
+  ...LAMC_FLAGS.map(
+    (f): PlayerRowSpec => ({ id: `lamc_${f.key}`, label: `LAMC ${f.label}`, value: lamcValue(f.key), sim: true, when: lamcOn })
+  ),
+  { id: 'lamc_features', label: 'LAMC Features', value: lamcValue('features'), sim: true, when: lamcOn },
+  { id: 'rlamc', label: 'RLAMC', value: (p) => (p.num_plies === 0 ? '—' : show(rlamcOn(p))), sim: true },
+  {
+    id: 'rlamc_depth',
+    label: 'RLAMC Depth',
+    value: (p) => (p.rlamc?.enabled ? show(p.rlamc.depth) : '—'),
+    sim: true,
+    when: rlamcOn
+  },
+  {
+    id: 'rlamc_pre_endgame',
+    label: 'RLAMC Preendgame',
+    value: (p) => (p.rlamc?.enabled ? show(p.rlamc.pre_endgame) : '—'),
+    sim: true,
+    when: rlamcOn
+  },
+  { id: 'rlamc_search', label: 'RLAMC Search', value: levelValues('search'), sim: true, when: rlamcOn },
+  ...RLAMC_LEVEL_NUMBERS.map(
+    (f): PlayerRowSpec => ({ id: `rlamc_${f.key}`, label: `RLAMC ${f.label}`, value: levelValues(f.key), sim: true, when: rlamcOn })
+  ),
+  { id: 'rlamc_decision_cache', label: 'RLAMC Decision Cache', value: levelValues('decision_cache'), sim: true, when: rlamcOn },
+  { id: 'rlamc_finish', label: 'RLAMC Finish', value: levelValues('finish'), sim: true, when: rlamcOn }
+];
 
 /**
  * Every player setting, in the order a reader compares them: the files, how
@@ -293,6 +384,14 @@ const PLAYER_ROWS: PlayerRowSpec[] = [
   { id: 'use_inference', label: 'Uses Inference', value: (p) => (p.use_inference ? 'yes' : 'no'), key: true },
   { id: 'pre_endgame', label: 'Uses Preendgame', value: (p) => preEndgameText(p), key: true },
   { id: 'endgame', label: 'Uses Endgame', value: (p) => endgameText(p), key: true },
+  {
+    id: 'opening_book',
+    label: 'Opening Book',
+    value: (p) => (p.opening_book ? `${p.opening_book.name} (${p.opening_book.release})` : 'none'),
+    key: true,
+    // Listed only beside a player with one: most never have one.
+    when: (p) => p.opening_book !== null
+  },
   { id: 'win_pct', label: 'Win % Model', value: field('win_pct'), sim: true },
   { id: 'max_iterations', label: 'Maximum Total Iterations', value: field('max_iterations'), sim: true },
   // Any player's: a static one may state it too, though only a simmer or a
@@ -313,6 +412,7 @@ const PLAYER_ROWS: PlayerRowSpec[] = [
   { id: 'utility_w_spread', label: 'Spread Utility Weight', value: field('utility_w_spread'), sim: true },
   { id: 'utility_spread_scale', label: 'Spread Utility Scale', value: field('utility_spread_scale'), sim: true },
   { id: 'time_limit_secs', label: 'Time Limit (Seconds)', value: field('time_limit_secs'), sim: true },
+  ...ROLLOUT_ROWS,
   {
     id: 'movegen_margin',
     label: 'Movegen Margin',
@@ -378,6 +478,8 @@ const LEAVE_UNUSED: ReadonlySet<string> = new Set([
   'num_plays_recorded',
   'num_plies_recorded',
   'movegen_margin',
+  // Only a games or pairs player opens with a book.
+  'opening_book',
   // A leave game ends before the bag is small enough for either solver.
   ...SOLVER_ROWS
 ]);
@@ -390,6 +492,8 @@ const LEAVE_UNUSED: ReadonlySet<string> = new Set([
 const OPENING_RACK_UNUSED: ReadonlySet<string> = new Set([
   'use_inference',
   'inference_margin',
+  // A book is what an opening-rack job makes, so its player never opens with one.
+  'opening_book',
   ...SOLVER_ROWS
 ]);
 
@@ -470,6 +574,7 @@ function rowsFor(players: PlayerSettings[], keyOnly: boolean, unused: ReadonlySe
   return marked(
     PLAYER_ROWS.filter((spec) => !keyOnly || spec.key)
       .filter((spec) => simulates || !spec.sim)
+      .filter((spec) => !spec.when || players.some(spec.when))
       .map((spec) => row(spec.id, spec.label, players.map(spec.value))),
     unused
   );

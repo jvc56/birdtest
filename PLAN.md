@@ -2109,18 +2109,28 @@ is the first thing that breaks.
    does not pin, so no job can be made on it: the worker checks every name a
    task carries and fails the task (after claiming it) otherwise, so a job
    pinned to `CSW24.v2` would have stopped every worker it reached.
-4. Upload every `kwg` and `klv` entry's bytes to the object store, keyed by
+4. Upload every `kwg`, `klv` and `winpct` entry's bytes to the object store, keyed by
    digest, while the archive is still in memory — re-downloading 190 MB at
    confirmation time for files already hashed would be pure waste. The server
-   builds reference wordmaps and rack info tables from these;
-   a `winpct` file is neither read nor built from server-side, so it stays
-   digest-only. An object already present is skipped, so a tarball whose
-   lexica have not changed uploads nothing. This happens **before** anything is staged: a row that names
+   builds reference wordmaps and rack info tables from the first two,
+   and serves any of the three to a worker whose own copy is not the one a job pins
+   ([`GET /api/worker/input`](#get-apiworkerinputsha256digest)); a `winpct` file is
+   neither read nor built from server-side and is stored for that alone (from 2026-11;
+   before, it stayed digest-only). An object already present is skipped, so a tarball whose
+   files have not changed uploads nothing. This happens **before** anything is staged: a row that names
    an object has to be a row whose object is there, or the first derived build
    from it fails with a missing key instead of a reason.
 5. Compare each `(path, sha256)` against `input_data`. Stage the result, keeping
    the bytes of every `letterdist` and `layout` entry, and the object key of
-   every `kwg` and `klv` entry, so confirmation does not have to download again.
+   every `kwg`, `klv` and `winpct` entry, so confirmation does not have to download again.
+   A row that names no object — a win% model imported before they were
+   stored — is given the key here if it has the same role and digest as a file
+   in this tarball, whatever its path, since its object is in the store by now
+   and is those bytes by digest. Not by path: MAGPIE-DATA rebuilds tarballs in
+   place and renames files between versions. And every job's remembered template is
+   dropped (`JobTemplates::forget_all`), because whether a file can be fetched
+   from the server is part of what a claim states. So importing a tarball
+   again, with nothing new in it, is how older rows become fetchable.
 6. Mark the row `staged`, or `failed` with the reason in `error` — or, when
    every file is already known, `nothing_new`, audited as
    `input_data.import_nothing_new`: there is nothing to confirm, and left
@@ -2309,16 +2319,41 @@ time no other worker could be claiming from that job. Task requests still carry
    collides when a file is replaced with different bytes of the same size inside
    one mtime tick, which is exactly what archive extraction does, and a stale
    cache entry is the one way a bad file passes verification.
-3. **Any missing or mismatched file:** `POST /api/worker/decline` with the
-   details, add the `job_id` to an in-memory unsupported set, do not start the
+3. **A missing or mismatched file the server can send is fetched** (MAGPIE
+   0.2.0). Each entry states its size (`bytes`) and where it can be had
+   (`sources`; a source that starts with `/` is a path on the birdtest server,
+   and it is [`GET /api/worker/input`](#get-apiworkerinputsha256digest)). If
+   every file the contributor lacks has a source this build can use, each is
+   fetched, kept only if it is `bytes` long and hashes to `sha256`, and
+   written into a directory of its own inside the first data path —
+   `birdtest/<16 hex>/`, laid out as a data directory is, the name a digest of
+   the files fetched — never over the contributor's own file. The task then
+   runs with that directory ahead of the contributor's in its data paths, so
+   the fetched file keeps its name, the tables built from it are written
+   beside it, and everything else is read from where it was. The directory is
+   kept: the next task of the job, or of any job that needs the same files,
+   finds them there and asks for nothing. The heartbeat starts with the first
+   fetch, since a download is not milliseconds.
+
+   This exists because a job pins bytes and a tarball is only where a
+   contributor usually has them from. MAGPIE-DATA rebuilt `data-20260925` in
+   place on 2026-11-02 with new leaves for every lexicon; the CSW24 jobs went
+   on pinning the leaves it replaced, which no download installed any more,
+   and the advice a declined worker was given — run `download_data.sh` —
+   reinstalled the file it had just been declined for (MAGPIE issue 982).
+4. **Any missing or mismatched file that cannot be fetched** — a source-less
+   entry (a file the server does not hold, or a MAGPIE before 0.2.0, which
+   reads no `sources`), a download that fails or is not the pinned bytes, or
+   one such file among several: `POST /api/worker/decline` with the
+   details (only the files that could not be had), add the `job_id` to an in-memory unsupported set, do not start the
    heartbeat, do not run the task, and go straight back to claiming. Print one
    line per newly-discovered gap — keyed by (resolved path, expected digest), so
    the first occurrence logs at warn and repeats are silent until the key
    changes. Not once per claim, or a client with a missing lexicon becomes a log
    firehose.
-4. **All files match:** proceed as normal — heartbeat, execute, submit.
-5. Send the unsupported set with every subsequent claim.
-6. **On a `shutdown` directive:** print the accumulated gaps, which the client
+5. **All files match:** proceed as normal — heartbeat, execute, submit.
+6. Send the unsupported set with every subsequent claim.
+7. **On a `shutdown` directive:** print the accumulated gaps, which the client
    knows file by file, followed by the server's message and the
    `download_data.sh` remedy, then exit cleanly through the `ErrorStack` the
    other `impl_*` entry points use, so a GUI driving `contribute` in `-mode
@@ -3355,7 +3390,7 @@ Each task represents one batch of games (`games_per_batch` from the job config) 
 At claim time (all in one transaction):
 1. Compute next seed: `SELECT COALESCE(MAX(seed) + $games_per_batch, 1) FROM tasks WHERE job_id = $job_id`. This yields seed 1 for the first task, then `1 + games_per_batch`, `1 + 2*games_per_batch`, etc. This read and the insert in step 2 run under the job's dispatch lock (see [The claim loop in full](#the-claim-loop-in-full)), so no two claims compute the same seed; the unique seed index is a backstop, and a violation would re-run selection.
 2. `INSERT INTO tasks (job_id, seed, state) VALUES ($job_id, $next_seed, 'available') RETURNING id`; the claim in step 4 moves it to `claimed` in the same transaction, through the counter update every claim uses.
-3. `INSERT INTO game_requests (task_id, variant, letter_distribution, board_layout, seed, num_games, capture_positions, player1_config_id, player2_config_id)` — denormalize the job's settings so the worker receives a self-contained request. Each player config carries its own lexicon. The job's `threading_mode` is not repeated per task: the request takes it from the job's config, which never changes.
+3. `INSERT INTO game_requests (task_id, variant, letter_distribution, board_layout, seed, num_games, capture_positions, player1_config_id, player2_config_id)` — denormalize the job's settings so the worker receives a self-contained request. Each player config carries its own lexicon. The job's `threading_mode` and `autoplay_static_bag` are not repeated per task: the request takes it from the job's config, which never changes.
 
    The seed crosses the wire to the worker as a **decimal string**, not a JSON number. It is a full `uint64`, and JSON numbers are doubles, so any client using a conventional JSON library would silently lose precision above 2^53. It is stored as a signed `BIGINT` and reinterpreted at the application layer as before.
 4. `INSERT INTO task_claims (task_id, claim_token, state, claimed_by_..., deadline_at)`, the deadline from the job's own `jobs.max_task_seconds` in the same statement.
@@ -4262,8 +4297,10 @@ not silently inherit whatever a user last set for simulation.
 3. **Verify the input data.** Resolve every `expected_data` entry through
    `data_filepaths_get_readable_filename` — the same lookup the executor uses, so
    the check cannot certify a different file from the one that loads — hash it,
-   and compare. Any file missing or mismatched: decline, record the job as
-   unsupported, and claim again without starting the heartbeat or running the
+   and compare. A file missing or mismatched is fetched from the source the
+   entry names, into a directory of its own that the task reads ahead of the
+   contributor's data; if any such file cannot be fetched: decline, record the job as
+   unsupported, and claim again without running the
    task. An assignment with no `expected_data`, or one naming an `algorithm`
    other than `sha256`, or listing a file without a role, name or digest, or
    with a role this build does not know, fails the claim like any malformed
@@ -4361,6 +4398,10 @@ MAGPIE's per-player settings, where `N` is 1 or 2:
 | `peg_max_bag` | `-pegbagN` | **Required** of every player, if only as 0: the largest bag a pre-endgame solve is tried at |
 | `peg_stage_top_k`, `peg_scenario_stride`, `peg_opp_model`, `peg_nested` | `-pegtopkN`, `-pegstrideN`, `-pegpessN`, `-pegnestedN` | Stated exactly when `peg_max_bag` > 0, null otherwise (MAGPIE refuses a key a player does not use) |
 | `peg_nested_cand_caps`, `peg_nested_max_depth`, `peg_nested_strides` | the player's `-pegncaps`, `-pegndepth`, `-pegnstrides` | Stated exactly when `peg_nested` is true. Applied to that player's own solver settings (`AutoplaySolverSettings`), though the command-line flags are run-wide |
+| `sim_finish` | `-sfinishN` | Whether a rollout plays out to the end of the game rather than stopping at its plies. Null for a static player; a simmer states it, `false` unless its config says otherwise (MAGPIE's CLI default is on, but `contribute` forced it off before birdtest stated it). Needs MAGPIE 0.2.0 when on |
+| `lamc` | `-lamcN` and the `-lamc*` settings | How the rollouts choose their plays by a learned surrogate. Null for a static player; a simmer states `{"enabled": false}`, or `{"enabled": true, ...}` with every one of its 17 settings (`pool_size`, `keep`, `seed_plays`, `shallow_samples`, `max_rounds`, `stable_rounds`, `explore_share`, `max_universe`, `max_evaluated`, `max_bag`, `num_finalists`, `static_finalists`, `refine`, `skip_twins`, `length_scale`, `ucb_beta`, `features`). Needs MAGPIE 0.2.0 when on |
+| `rlamc` | `-rlamcN` and the `-rlamc*` settings | Recursive LAMC: the rollouts' own decisions made by a nested search. Null for a static player; a simmer states `{"enabled": false}`, or `{"enabled": true, "depth", "pre_endgame", "levels": [...]}` with exactly `depth` levels (1 to 4), each stating `last_ply`, `num_candidates`, `num_samples`, `horizon_plies`, `margin`, `decision_cache`, `search` (`lamc` or `topk`), `pool_size`, `rounds` and `finish`. Needs MAGPIE 0.2.0 when on |
+| `opening_book` | `-book1`/`-book2`, on the book `-obook` loads | The opening book the player opens each game with, by name (`"CSW24"`), or null for none: on a game's first turn, with a full rack on an empty board, the player makes the book's best play for its rack. Stated by every player of every request, but only a games or pairs player may have one (an opening-rack or leave job refuses a book player, and MAGPIE refuses a book in their requests). Its bytes are pinned in `expected_data` (role `book`). Needs MAGPIE 0.2.0 |
 
 A player whose `num_plies` is 0 is static: MAGPIE decides whether a player
 simulates on plies alone, and birdtest refuses a config that sets other
@@ -4418,6 +4459,8 @@ a new MAGPIE setting has a table it visibly is not in.
 | Bingo bonus (`-bb`), simulation cutoff (`-cutoff`) | Yes | Required at the top of every request (the cutoff where the job can simulate) |
 | Movegen margin (`-mmargin`) | Yes, for an opening-rack static analysis with an `equity` recorder; games, game pairs and leave generation never read it — autoplay generates with margin 0 | Required per player; reset before every task, and applied only by the opening-rack executor, from its one player |
 | Multi-threading mode (`-mtmode`) | For a simmer: `igp` gives one game's simulation every thread, which makes an iteration-bounded simulation reproducible; `pgp` plays games in parallel | The job's `threading_mode` (`igp` by default, or `pgp`), stated on every games and pairs request. Opening-rack and leave requests state none |
+| Rollout finish (`-sfinish*`), LAMC (`-lamc*`), RLAMC (`-rlamc*`) | For a simmer | `sim_finish`, `lamc` and `rlamc`, null for a static player and stated in full by every simmer; MAGPIE 0.2.0 and later |
+| Static opening (`-apstaticbag`) | Yes: until the bag holds that many tiles or fewer, both players play the top static-equity play | The job's `autoplay_static_bag` (0, never, by default; at most 100), stated on every games and pairs request. Opening-rack and leave requests state none |
 | Small plays (`-sp`), heat map | Yes / no | No request field; reset before every task |
 | Seed (`-seed`) | Yes | Required on every request: a games batch steps from it, rack `i` is analysed from `seed + i`, a leave task plays from it |
 | Game pairs (`-gp`) | Yes | From the request for games; a leave task does not reset it and does not need to — `autoplay_leave_gen` never creates a second game runner and forces the divergent report off |
@@ -4866,7 +4909,9 @@ MAGPIE's defaults fixes it).
     "algorithm": "sha256",
     "files": [
       { "role": "kwg", "name": "NWL23", "path": "lexica/NWL23.kwg",
-        "sha256": "3e74af98...", "tarball_date": "20260925" }
+        "sha256": "3e74af98...", "tarball_date": "20260925",
+        "bytes": 4719596,
+        "sources": ["/api/worker/input?sha256=3e74af98..."] }
     ]
   },
   "task_request": { "job_type": "games", "...": "..." }
@@ -4876,9 +4921,15 @@ MAGPIE's defaults fixes it).
 `expected_data` lists every file this task will load — the deduplicated union over
 the job and its players — with the digest the job pins. `role` and `name` are what
 the client resolves through `data_filepaths`; `path` and `tarball_date` are for the
-message it prints when something does not match. No entry states a size, here or in
-`derived`: the client reads none (the thirty-third audit removed a `bytes` key that
-every entry carried and nothing on the worker side read). A `leave_generation` task carries
+message it prints when something does not match. `bytes` and `sources` are for a
+client whose own copy is missing or is other bytes: the file's size, and where it can
+be fetched, best first — today one entry, this server's
+[`GET /api/worker/input`](#get-apiworkerinputsha256digest), or none when the server
+holds no copy (a win% model imported before 2026-11, until its tarball is imported
+again). It is a list so that another place can be added without changing the shape;
+a client skips a source it cannot use. MAGPIE reads both from 0.2.0; an older one
+ignores them. (The thirty-third audit removed a `bytes` key that every entry carried
+and nothing on the worker side read; this one is read.) A `leave_generation` task carries
 exactly three entries: `kwg`, `letterdist`, `layout`.
 
 `job_name` and `max_task_seconds` are always present. `job_name` is what the
@@ -4921,13 +4972,15 @@ the worker applies both rather than whatever its own settings last loaded.
               "movegens_per_move": null,
               "min_play_iterations": null, "threshold": null, "sampling_rule": null,
               "inference_margin": null, "utility_w_winpct": null,
-              "utility_w_spread": null, "utility_spread_scale": null } }
+              "utility_w_spread": null, "utility_spread_scale": null,
+              "sim_finish": null, "lamc": null, "rlamc": null } }
 
 { "job_type": "games",
   "variant": "classic", "letter_distribution": "english", "board_layout": "standard15",
   "seed": "1", "num_games": 10,
   "capture_positions": false, "capture_first_divergence": false,
   "bingo_bonus": 50, "sim_cutoff": 0.005, "threading_mode": "igp",
+  "autoplay_static_bag": 0,
   "player1": { }, "player2": { } }
 
 { "job_type": "game_pairs", "...": "as games; num_games counts pairs",
@@ -4985,6 +5038,34 @@ a simulation bounded by iterations reproducible, and `pgp` plays the batch's
 games in parallel, a thread each. It is the job's (`threading_mode` on its
 config row, `igp` unless the job was created with `pgp`), and changes nothing
 for static players.
+
+`autoplay_static_bag` is on every games and pairs request too, and on no
+other: until the bag holds that many tiles or fewer, both players play the top
+static-equity play and neither simulates. It is the job's
+(`autoplay_static_bag` on its config row, 0 -- never -- unless the job was
+created with another, at most 100). Above 0 it needs MAGPIE 0.2.0, as does a
+player whose `sim_finish`, `lamc` or `rlamc` is on: an older build ignores
+the keys and plays something else, so job creation refuses a floor below
+0.2.0 for such a job rather than raising it, and so does
+`PATCH /api/admin/jobs/:id/min-magpie-version`. The committed
+[`assignment-games.json`](contract-fixtures/assignment-games.json) carries a
+simmer with all three on, every key stated.
+
+`opening_book` is on every player of every request: the name of the opening
+book the player opens each game with, or null. Only a games or pairs player
+has one. A player config pins its book at creation
+(`player_configs.opening_book`, migration `0006_opening_book.sql`, contract in
+[`opening_book.rs`](backend/src/opening_book.rs)): the book MAGPIE-DATA
+published for its lexicon, by release, sha256 and size, and the letter
+distribution, board, bingo bonus and variant it was made for. A task's
+`expected_data.files` lists the book like any other input, with role `book`,
+path `books/<name>.obk`, a null `tarball_date` and no `sources`: the server
+holds no copy of a 1.3 GB book, so a worker without its bytes declines, told
+to run `./download_data.sh --book`. A job with a book player needs MAGPIE
+0.2.0: an older build cannot check a `book` file and refuses the task, so job
+creation refuses a lower floor, as for the rollout settings. No fixture has a
+book player, since MAGPIE's tests run the fixtures and no test machine holds
+a book.
 
 `seed` is a **decimal string** on every request, because it is a `uint64` and
 JSON numbers are doubles. Every task states one: games and pairs play their
@@ -5106,6 +5187,21 @@ Server-side validation, so the client must satisfy it:
 
 Returns `application/octet-stream`. Only keys the server itself minted resolve;
 anything else is `404`. Used for a generation's KLV.
+
+#### `GET /api/worker/input?sha256=<digest>`
+
+Returns `application/octet-stream`: the bytes of the `input_data` file with that
+SHA-256 — a lexicon, leaves file or win% model from the object store
+(`inputs/<digest>`), a letter distribution or layout from its row. `404` for a
+digest no row has, for a row whose bytes the server does not hold, and for
+anything that is not 64 lowercase hex digits; an object-store failure is `503`
+with `Retry-After`, as for an artifact. The digest is looked up and never
+becomes an object key itself. Any imported file can be fetched, pinned by a
+job or not: it is all MAGPIE-DATA's, which is public. The last few objects
+served are kept in memory, apart from the leave KLVs' (`recent_artifacts`), so
+a job whose pinned file few workers have costs one object-store read, not one
+per worker. The worker verifies what it receives; see
+[Capability negotiation](#capability-negotiation).
 
 #### `GET /api/worker/client-version`
 
@@ -5532,7 +5628,7 @@ In-memory token buckets, per process, reset on restart.
 | `POST /api/auth/login` | 10 / minute, and 100 / minute | Client IP; and, separately, the account the name matched (or, for a name that matches none, the name) from anywhere — ten times the address's, so that one address cannot lock an account out |
 | `POST /api/auth/reset-password/request` | 5 / hour | Client IP **and**, separately, the address asked for |
 | `POST /api/worker/task` | 1 / second, **burst 5** | Per credential: the API key (`k:<the key's SHA-256>`) or the anonymous UUID (`a:<uuid>`). Claims only. A worker runs one task at a time, so this caps a job whose tasks take under a second — a small batch of static games — at about a task a second per worker (KL-93). |
-| `POST /api/worker/{result,heartbeat,decline}`, `GET /api/worker/artifact` | 1 / second, **burst 5** | Per credential again, in a second bucket (`…#work`): work in hand never waits behind claims — idle machines sharing a key or a copied `uuid` took every token, and a busy one's heartbeats, sent once and never retried, were refused until its claim lapsed (thirty-first audit). So one credential makes up to two requests a second, five and five in a burst. Per key, not per account: keyed on the account, every machine a contributor ran under it shared one request a second, and six idle machines used it all. (An account-wide bucket beside it, 10 / second, was too tight for the hundred keys an account may hold: fifty idle machines filled it, and heartbeats, which are not retried, lapsed. Key churn is bounded at creation instead, below) |
+| `POST /api/worker/{result,heartbeat,decline}`, `GET /api/worker/{artifact,input}` | 1 / second, **burst 5** | Per credential again, in a second bucket (`…#work`): work in hand never waits behind claims — idle machines sharing a key or a copied `uuid` took every token, and a busy one's heartbeats, sent once and never retried, were refused until its claim lapsed (thirty-first audit). So one credential makes up to two requests a second, five and five in a burst. Per key, not per account: keyed on the account, every machine a contributor ran under it shared one request a second, and six idle machines used it all. (An account-wide bucket beside it, 10 / second, was too tight for the hundred keys an account may hold: fifty idle machines filled it, and heartbeats, which are not retried, lapsed. Key churn is bounded at creation instead, below) |
 | `PATCH /api/me/api-keys/:id` resuming a key (`is_active: true`) | 60 / hour, **burst 100** | The account (`key_changes`). Suspending is not limited: an owner shutting keys after a takeover is never held back by a thief who drained the bucket, and a back-and-forth needs both. Only a change writes an audit row |
 | `POST /api/me/api-keys` | 10 / hour, **burst 100** | The account. Each key is a worker bucket of its own and revoking one frees a slot under the hundred-key cap, so unmetered churn was unmetered new capacity. The burst is the cap, so a contributor setting up a machine per key is not held back (at ten an hour from the start, fifty machines took five hours); what refills slowly is revoke-and-recreate |
 | `POST /api/worker/task` with no identity | 5 / second, **burst 30** | Client IP, shared by every new contributor behind one address until each is issued a UUID |
@@ -5698,6 +5794,7 @@ log exists to keep.
 | `POST` | `/api/worker/heartbeat` | Keep-alive ping for a claimed task. Updates `last_heartbeat_at`. |
 | `POST` | `/api/worker/result` | Submit the result for a claimed task. Requires the claim token. |
 | `GET` | `/api/worker/artifact?key=<artifact-key>` | Download a stored artifact — in v1, a generation's combined KLV for a leave-generation task. Proxied through the server so contributors never need AWS credentials; only keys the server itself minted are reachable. |
+| `GET` | `/api/worker/input?sha256=<digest>` | Download an input file a job pins, by digest, for a worker whose own copy is missing or is other bytes. Any file the import stored; proxied the same way. |
 
 The full request and response shapes are in [The Worker API Contract](#the-worker-api-contract).
 
@@ -5732,14 +5829,14 @@ Every action on a job below — allocations, complete, consensus, purge, delete,
 | Method | Path | Description |
 |---|---|---|
 | `GET` | `/api/admin/player-configs` | List all player configurations, as stored (file ids, creator). The public `GET /api/player-configs` and `/:id` serve every setting with files by name, and not who made it. |
-| `POST` | `/api/admin/player-configs` | Create a new player configuration, named as a job is (at most 100 characters, one line, stored trimmed). Refuses what MAGPIE would refuse or cut short: more than 25 plies (`MAX_PLIES`), more than 10 recorded plies (what a captured position keeps), more than 200,000 plays generated (MAGPIE allocates every one up front, and a static player ranking every opening play needs up to some 64,000) or 32,767 recorded (a stored rank is a `SMALLINT`), a margin that is negative, not finite or past MAGPIE's largest equity (2,147,483.645), as well as non-positive counts. |
+| `POST` | `/api/admin/player-configs` | Create a new player configuration, named as a job is (at most 100 characters, one line, stored trimmed). Refuses what MAGPIE would refuse or cut short: more than 25 plies (`MAX_PLIES`), more than 10 recorded plies (what a captured position keeps), more than 200,000 plays generated (MAGPIE allocates every one up front, and a static player ranking every opening play needs up to some 64,000) or 32,767 recorded (a stored rank is a `SMALLINT`), a margin that is negative, not finite or past MAGPIE's largest equity (2,147,483.645), as well as non-positive counts. A simmer may state `sim_finish`, `lamc` and `rlamc` (see [Task Request Types](#task-request-types)); each left out is written off, and a search turned on with settings left out gets MAGPIE's defaults (`magpie_defaults.rs`), its values held to MAGPIE's CLI bounds (`rollout_search.rs`) with each error on its own field (`lamc.pool_size`, `rlamc.levels[1].search`); with RLAMC on, `min_play_iterations` defaults to 50 rather than 500 (`RLAMC_DEFAULT_SIM_MIN_PLAY_ITERATIONS`). A static player stating any of the three is a `400` on `num_plies`. Any player may state `opening_book: true`, pinning the opening book published for its lexicon (`opening_book.rs`); a lexicon with none is a `400` on `opening_book`. |
 | `GET` | `/api/admin/player-configs/:id` | Get a single player configuration. |
 | `DELETE` | `/api/admin/player-configs/:id` | Delete a player configuration. Rejected if any job, rating pool, rating history or clone references it. |
-| `POST` | `/api/admin/jobs` | Create a new job, with an optional `title` (at most 100 characters, one line; the form asks for it), the job page's heading. A games or pairs job's name, which every list shows and a worker is told, is its title and its players, "{title}: A vs B" ("A vs B" untitled, "A vs A" for self-play); another job's is its title. An optional `max_task_seconds`, 600 to 86,400 (a `400` on the field otherwise), is the job's task time limit; left out, an hour. A games or pairs job names its players as `player_config_ids`: one is self-play, n ≥ 2 (at most 12, none twice) a round robin of C(n, 2) jobs, each titled as given and named for its pairing, created all or none. A games or pairs job may state `threading_mode`, `igp` (the default) or `pgp`, which every task's request carries (see [Task Request Types](#task-request-types)); anything else is a `400` on the field. Answers `201` with `{ "jobs": [...] }`, each created job as stored with its `name`. Created inactive at 0% — `PUT /api/admin/jobs/allocations` sets its allocation and starts dispatching work. Refuses a board layout that is not 15×15 (the fleet's MAGPIE builds are 15×15 -- a claim from any other is answered `unsupported_build` -- so every worker would fail every task) and a match-test confidence outside (50, 100) (at 100% the interval never closes). |
+| `POST` | `/api/admin/jobs` | Create a new job, with an optional `title` (at most 100 characters, one line; the form asks for it), the job page's heading. A games or pairs job's name, which every list shows and a worker is told, is its title and its players, "{title}: A vs B" ("A vs B" untitled, "A vs A" for self-play); another job's is its title. An optional `max_task_seconds`, 600 to 86,400 (a `400` on the field otherwise), is the job's task time limit; left out, an hour. A games or pairs job names its players as `player_config_ids`: one is self-play, n ≥ 2 (at most 12, none twice) a round robin of C(n, 2) jobs, each titled as given and named for its pairing, created all or none. A games or pairs job may state `threading_mode`, `igp` (the default) or `pgp`, which every task's request carries (see [Task Request Types](#task-request-types)); anything else is a `400` on the field. A games or pairs job may state `autoplay_static_bag`, 0 (the default, never) to 100, carried the same way; another job type stating it, or a value outside that, is a `400` on the field. A job whose bag is above 0, or one of whose players has `sim_finish`, `lamc` or `rlamc` on or an opening book, needs a `min_magpie_version` of at least 0.2.0: a lower one is a `400` on `min_magpie_version` naming what needs it (the form raises the field for it). A player with an opening book is refused in an opening-rack or leave job (a `400` on `player_config_id`), and in a games or pairs job whose letter distribution, board, bingo bonus or variant is not the one its book was made for, or whose other player has another book (MAGPIE plays one book a game). Answers `201` with `{ "jobs": [...] }`, each created job as stored with its `name`. Created inactive at 0% — `PUT /api/admin/jobs/allocations` sets its allocation and starts dispatching work. Refuses a board layout that is not 15×15 (the fleet's MAGPIE builds are 15×15 -- a claim from any other is answered `unsupported_build` -- so every worker would fail every task) and a match-test confidence outside (50, 100) (at 100% the interval never closes). |
 | `PUT` | `/api/admin/jobs/allocations` | Set several jobs' allocations at once. Body: `{ "allocations": [{ "job_id": uuid, "allocation": int }] }`. Checked as a whole -- the active jobs must sum to at most 100% as the request leaves them -- under the activation lock, every named row locked in id order first. The only way an admin activates or deactivates a job: above 0% a job is active (activated if it was not), and a job the server set aside for its time-limit declines starts a new run of them, its reason cleared; 0% leaves it inactive at 0% (deactivated if it was active). A completed job (even at 0%), a job named twice or an allocation outside 0–100 refuses the whole request. Audited once per job that changes, from what to what in `reason`: `job.activated` / `job.deactivated` for a job switched on or off, `job.allocation_changed` for an active job's new share. Answers `{ "jobs": [...] }`, the named jobs as they now stand. The `/admin/allocation` page sends it. |
 | `PATCH` | `/api/admin/jobs/:id/consensus` | Change an opening-rack job's consensus settings. Body: any of `{ "max_results_per_rack", "win_margin", "reissue_top_moves" }`; only those sent change. Refuses (`400`) what creation refuses -- `min_results_per_rack` and `consensus_pct` by name, a most above 1 on a job whose MAGPIE floor is below 0.1.5 -- and any other job type. A change to `reissue_top_moves` alone restates nothing: it applies to the reissues dispatched after it. A change to the most or the margin restates every rack, then reopens a completed job left with unsettled racks (inactive at 0%, for the admin to give an allocation) and completes an active one left with none. Answers `{ job, config, unsettled_racks, reopened }`. `409` while a purge, delete or another consensus change of the job is running. Audited as `job.consensus_changed`. See [Editing the consensus](#opening-rack-consensus). |
 | `PATCH` | `/api/admin/jobs/:id/time-limit` | Change a job's task time limit, any type and any status: `{ "max_task_seconds": int }`, 600 to 86,400 (ten minutes to a day — a first claim may build a rack info table that cannot be stopped; anything else is a `400` on the field, and the column's CHECK refuses it too). The limit applies to the job's claims made after the change; every claim keeps the deadline it was given. Audited as `job.time_limit_changed`, from what to what; a change to what it already is writes nothing. Answers `{ max_task_seconds }`. The job's admin page sends it. |
-| `PATCH` | `/api/admin/jobs/:id/min-magpie-version` | Change a job's MAGPIE floor, any type and any status, up or down: `{ "min_magpie_version": "major.minor[.patch]" }`, read strictly as at creation (anything else is a `400` on the field). The floor applies to claims made after the change -- a worker below it is offered the job no more, and told the version to upgrade to when no job is left for it -- while a claim already made keeps its task and its submission is accepted. It never changes the job's status, and a floor below the fleet's `MIN_MAGPIE_VERSION` has no effect. Audited as `job.min_magpie_version_changed`, from what to what; a change to what it already is writes nothing. Answers `{ min_magpie_version }` as `major.minor.patch`. The job's admin page sends it. |
+| `PATCH` | `/api/admin/jobs/:id/min-magpie-version` | Change a job's MAGPIE floor, any type and any status, up or down: `{ "min_magpie_version": "major.minor[.patch]" }`, read strictly as at creation (anything else is a `400` on the field). The floor applies to claims made after the change -- a worker below it is offered the job no more, and told the version to upgrade to when no job is left for it -- while a claim already made keeps its task and its submission is accepted. It never changes the job's status, and a floor below the fleet's `MIN_MAGPIE_VERSION` has no effect. A floor below what creation requires of the job -- 0.1.5 for an opening-rack consensus of more than one analysis, 0.2.0 for a static opening or a player's rollout finish, LAMC, RLAMC or opening book -- is refused, as at creation. Audited as `job.min_magpie_version_changed`, from what to what; a change to what it already is writes nothing. Answers `{ min_magpie_version }` as `major.minor.patch`. The job's admin page sends it. |
 | `POST` | `/api/admin/jobs/:id/complete` | Force-complete a job immediately, regardless of task progress, at 0% as every completed job is. Refused (`409`) for a job that is already completed. |
 | `POST` | `/api/admin/jobs/:id/purge` | Delete every claim, result, leave-gen progress and staged-result row, selection cursor, artifact row and task for a job, reset its dispatch counter and baseline and leave it inactive at 0% whatever it was (an allocation change rejoins it at parity), then re-seed its initial state. Ratings are untouched: they belong to rating pools, and the sweep refits a pool whose evidence changed. Returns `{ tasks_reset }`. Writes a census of what it destroyed to the audit log first. `409` while a purge, delete or consensus change of the job is already running: each runs to completion on a task of its own, so a second click stacked a second behind the first's locks. |
 | `DELETE` | `/api/admin/jobs/:id` | Delete a job and all its tasks. `409` while a purge, delete or consensus change of it is running, as above. |

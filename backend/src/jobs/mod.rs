@@ -517,12 +517,14 @@ pub(crate) async fn load_game_request(
     template: &dispatch::JobTemplate,
     task_id: Uuid,
 ) -> AppResult<GameRequest> {
-    // The threading mode is the job's, like the players, and fixed at its
-    // creation: no task row repeats it.
-    let (player1, player2, threading_mode) = match &template.kind {
-        dispatch::JobKind::Games { player1, player2, config } => (player1, player2, &config.threading_mode),
+    // The threading mode and the static bag are the job's, like the players,
+    // and fixed at its creation: no task row repeats them.
+    let (player1, player2, threading_mode, static_bag) = match &template.kind {
+        dispatch::JobKind::Games { player1, player2, config } => {
+            (player1, player2, &config.threading_mode, config.autoplay_static_bag)
+        }
         dispatch::JobKind::GamePairs { player1, player2, config } => {
-            (player1, player2, &config.threading_mode)
+            (player1, player2, &config.threading_mode, config.autoplay_static_bag)
         }
         _ => return Err(template.mismatch("games")),
     };
@@ -536,6 +538,7 @@ pub(crate) async fn load_game_request(
         bingo_bonus: template.data.bingo_bonus,
         sim_cutoff: template.data.sim_cutoff,
         threading_mode: threading_mode.clone(),
+        autoplay_static_bag: static_bag,
         letter_distribution: row.get("letter_distribution"),
         board_layout: row.get("board_layout"),
         player1: player1.clone(),
@@ -820,23 +823,49 @@ pub(crate) async fn insert_game_results(
 ///
 /// `role` and `name` are what the client resolves through its own data path
 /// search; `path` and `tarball_date` exist for the message it prints when the
-/// file is missing or wrong.
+/// file is missing or wrong. An opening book (role `book`) comes from a
+/// MAGPIE-DATA release rather than a tarball, and has no `tarball_date`.
+///
+/// `bytes` and `sources` are for a client whose own copy is not this one: it
+/// fetches the file from a source, expecting `bytes` of it, and keeps it only
+/// if it hashes to `sha256`. A job pins bytes, and a tarball is only where a
+/// worker usually has them from -- a tarball rebuilt under the same name
+/// (MAGPIE-DATA `data-20260925`, 2026-11-02) left every job pinning the files
+/// it replaced with nothing a new contributor could install. A MAGPIE from
+/// before 0.2.0 ignores both and declines as it always did.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct ExpectedFile {
     pub role: String,
     pub name: String,
     pub path: String,
     pub sha256: String,
-    pub tarball_date: String,
+    pub tarball_date: Option<String>,
+    /// The file's size, which bounds what a client will read from a source.
+    pub bytes: i64,
+    /// Where the file can be fetched, best first; a source that starts with
+    /// `/` is a path on this server. Empty when the server holds no copy (a
+    /// win% model imported before they were stored, until its tarball is
+    /// imported again): the client then has only its own data to go on.
+    /// A list, so that another place -- MAGPIE-DATA at the commit the file was
+    /// imported from -- can be added without changing the shape; a client
+    /// skips a source it does not know how to use.
+    pub sources: Vec<String>,
+}
+
+/// The path a worker fetches a pinned input file from: [`ExpectedFile::sources`]
+/// names it and `routes::worker` serves it.
+pub fn input_source(sha256: &str) -> String {
+    format!("/api/worker/input?sha256={sha256}")
 }
 
 /// Every file the job's tasks will actually load, deduplicated.
 ///
 /// This is a query, not an inference engine: the job pins its letter
 /// distribution and board, and its players pin their own lexicon, leaves and
-/// win% model. Two players on the same lexicon contribute one `kwg` entry, not
-/// two; a static player contributes no `winpct` entry at all, because MAGPIE
-/// never opens one for it.
+/// win% model, and an opening book if they open with one. Two players on the
+/// same lexicon contribute one `kwg` entry, not two; a static player
+/// contributes no `winpct` entry at all, because MAGPIE never opens one for
+/// it.
 pub async fn expected_data(
     conn: &mut PgConnection,
     job: &crate::models::job::Job,
@@ -872,23 +901,65 @@ pub async fn expected_data(
              -- joins to nothing and so contributes no entry.
              UNION SELECT pc.winpct_id FROM player_configs pc JOIN players p ON p.id = pc.id
          )
-         SELECT d.role, d.name, d.path, d.sha256, d.tarball_date
+         SELECT d.role, d.name, d.path, d.sha256, d.tarball_date, d.bytes,
+                (d.content IS NOT NULL OR d.object_key IS NOT NULL) AS served
          FROM input_data d JOIN ids ON ids.id = d.id
          ORDER BY d.role, d.name",
     )
     .bind(job.id)
-    .fetch_all(conn)
+    .fetch_all(&mut *conn)
     .await?;
+
+    // A player's book is pinned on its config, not in `input_data`: the
+    // server never holds the bytes (a book is 1.3 GB), so a worker without
+    // them has only `download_data.sh --book` to go on, and `sources` is
+    // empty. Only a games or game-pairs player has one (`routes::admin`
+    // refuses it elsewhere). Two players with the same book state it once.
+    let books = sqlx::query_scalar::<_, sqlx::types::Json<crate::opening_book::OpeningBookPin>>(
+        "SELECT DISTINCT pc.opening_book
+         FROM player_configs pc
+         JOIN (SELECT unnest(ARRAY[player1_config_id, player2_config_id]) AS id
+               FROM job_game_config WHERE job_id = $1
+               UNION
+               SELECT unnest(ARRAY[player1_config_id, player2_config_id])
+               FROM job_game_pair_config WHERE job_id = $1) p ON p.id = pc.id
+         WHERE pc.opening_book IS NOT NULL",
+    )
+    .bind(job.id)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut books: Vec<_> = books.into_iter().map(|json| json.0).collect();
+    books.sort_by(|a, b| (&a.name, &a.sha256).cmp(&(&b.name, &b.sha256)));
+    let books = books.into_iter().map(|book| ExpectedFile {
+        role: crate::opening_book::ROLE.into(),
+        path: book.path(),
+        name: book.name,
+        sha256: book.sha256,
+        tarball_date: None,
+        bytes: book.bytes,
+        sources: Vec::new(),
+    });
 
     Ok(rows
         .into_iter()
-        .map(|row| ExpectedFile {
-            role: row.get("role"),
-            name: row.get("name"),
-            path: row.get("path"),
-            sha256: row.get("sha256"),
-            tarball_date: row.get("tarball_date"),
+        .map(|row| {
+            let sha256: String = row.get("sha256");
+            let sources = if row.get::<bool, _>("served") {
+                vec![input_source(&sha256)]
+            } else {
+                Vec::new()
+            };
+            ExpectedFile {
+                role: row.get("role"),
+                name: row.get("name"),
+                path: row.get("path"),
+                tarball_date: Some(row.get("tarball_date")),
+                bytes: row.get("bytes"),
+                sources,
+                sha256,
+            }
         })
+        .chain(books)
         .collect())
 }
 
