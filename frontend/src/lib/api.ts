@@ -571,14 +571,14 @@ export interface PlayerConfig {
   peg_nested_max_depth: number | null;
   peg_nested_strides: number[] | null;
   /**
-   * How a simmer's rollouts choose their plays (MAGPIE 0.1.6): null for a
+   * How a simmer's rollouts choose their plays (MAGPIE 0.2.0): null for a
    * static player; for a simmer each search is `{ enabled: false }` or on
    * with every setting.
    */
   sim_finish: boolean | null;
   lamc: Lamc | null;
   rlamc: Rlamc | null;
-  /** The opening book it opens each game with (MAGPIE 0.1.6), or null. */
+  /** The opening book it opens each game with (MAGPIE 0.2.0), or null. */
   opening_book: OpeningBook | null;
   created_at: string;
 }

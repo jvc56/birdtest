@@ -82,13 +82,13 @@ pub const BINGO_BONUS: i32 = 50;
 /// `-cutoff` (`CONFIG_DEFAULT_USER_CUTOFF`).
 pub const SIM_CUTOFF: f64 = 0.005;
 
-// Rollout search: the rollout finish, LAMC and RLAMC (MAGPIE 0.1.6). Stated
+// Rollout search: the rollout finish, LAMC and RLAMC (MAGPIE 0.2.0). Stated
 // for a simming player only, like the simulation settings. Off unless a config
 // asks for one; when it does, a setting it leaves out takes these, MAGPIE's
 // own CLI defaults on `main`.
 
 /// `-sfinish1`/`-sfinish2`. Off, although MAGPIE's CLI has it on
-/// (`config_set_lamc_defaults`): every config before 0.1.6 played with it off,
+/// (`config_set_lamc_defaults`): every config before 0.2.0 played with it off,
 /// since `contribute` forced it off, and a new one plays the same unless it
 /// asks for the finish.
 pub const SIM_FINISH: bool = false;

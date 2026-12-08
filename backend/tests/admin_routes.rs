@@ -1181,7 +1181,7 @@ async fn a_jobs_magpie_floor_is_changed_on_its_own_in_any_state() {
 
 // --- A-ADMIN-33, A-ADMIN-34 ---------------------------------------------------
 
-/// A-ADMIN-33: a simming player states its rollout search (MAGPIE 0.1.6):
+/// A-ADMIN-33: a simming player states its rollout search (MAGPIE 0.2.0):
 /// the rollout finish, LAMC and RLAMC, off when it leaves them out and each
 /// search on with MAGPIE's defaults for what it leaves out -- LAMC's larger
 /// surrogate and RLAMC's smaller per-play minimum when RLAMC is on, as the
@@ -1249,9 +1249,9 @@ async fn a_simmer_states_its_rollout_search_and_a_static_player_none() {
     }
 }
 
-/// A-ADMIN-34: a job that plays any of MAGPIE 0.1.6's rollout settings -- a
+/// A-ADMIN-34: a job that plays any of MAGPIE 0.2.0's rollout settings -- a
 /// player's rollout finish, LAMC or RLAMC, or a games or pairs job's
-/// `autoplay_static_bag` above 0 -- needs MAGPIE 0.1.6: created on an older
+/// `autoplay_static_bag` above 0 -- needs MAGPIE 0.2.0: created on an older
 /// floor it is refused on `min_magpie_version`, naming what needs it, and its
 /// floor cannot be lowered past it later. One with all of them off keeps any
 /// floor. `autoplay_static_bag` is 0 unless the request says otherwise, 0 to
@@ -1259,7 +1259,7 @@ async fn a_simmer_states_its_rollout_search_and_a_static_player_none() {
 /// tasks carry the player's settings and the job's bag, and its settings show
 /// the bag.
 #[tokio::test]
-async fn a_job_playing_the_rollout_settings_needs_magpie_0_1_6() {
+async fn a_job_playing_the_rollout_settings_needs_magpie_0_2_0() {
     let db = TestDb::new().await;
     let admin = Admin::new(&db).await;
     let files = files(&db).await;
@@ -1288,11 +1288,11 @@ async fn a_job_playing_the_rollout_settings_needs_magpie_0_1_6() {
         assert_eq!(status, StatusCode::BAD_REQUEST, "{extra}: {refused}");
         assert_eq!(refused["fields"][0]["field"], "min_magpie_version", "{refused}");
         let why = refused["fields"][0]["message"].as_str().unwrap();
-        assert!(why.contains(needle) && why.contains("0.1.6"), "{why}");
+        assert!(why.contains(needle) && why.contains("0.2.0"), "{why}");
     }
     for (extra, field) in [
-        (json!({ "autoplay_static_bag": 101, "min_magpie_version": "0.1.6" }), "autoplay_static_bag"),
-        (json!({ "autoplay_static_bag": -1, "min_magpie_version": "0.1.6" }), "autoplay_static_bag"),
+        (json!({ "autoplay_static_bag": 101, "min_magpie_version": "0.2.0" }), "autoplay_static_bag"),
+        (json!({ "autoplay_static_bag": -1, "min_magpie_version": "0.2.0" }), "autoplay_static_bag"),
     ] {
         let (status, refused) = admin.post("/api/admin/jobs", job(&plain, extra)).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
@@ -1318,7 +1318,7 @@ async fn a_job_playing_the_rollout_settings_needs_magpie_0_1_6() {
     assert_eq!(config["games"]["autoplay_static_bag"], json!(0), "{config}");
 
     let (status, created) = admin
-        .post("/api/admin/jobs", job(&searcher, json!({ "min_magpie_version": "0.1.6", "autoplay_static_bag": 20 })))
+        .post("/api/admin/jobs", job(&searcher, json!({ "min_magpie_version": "0.2.0", "autoplay_static_bag": 20 })))
         .await;
     assert_eq!(status, StatusCode::CREATED, "{created}");
     let lamc_job = created["jobs"][0]["id"].as_str().unwrap().to_string();
@@ -1326,14 +1326,14 @@ async fn a_job_playing_the_rollout_settings_needs_magpie_0_1_6() {
     assert_eq!(config["games"]["autoplay_static_bag"], json!(20), "{config}");
     assert_eq!(config["players"][0]["lamc"]["pool_size"], json!(16), "{config}");
 
-    // Its floor stays at 0.1.6 or above; the plain job's goes anywhere.
+    // Its floor stays at 0.2.0 or above; the plain job's goes anywhere.
     let (status, refused) = admin
         .patch(&format!("/api/admin/jobs/{lamc_job}/min-magpie-version"), json!({ "min_magpie_version": "0.1.5" }))
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
     assert_eq!(refused["fields"][0]["field"], "min_magpie_version", "{refused}");
     let (status, raised) = admin
-        .patch(&format!("/api/admin/jobs/{lamc_job}/min-magpie-version"), json!({ "min_magpie_version": "0.2.0" }))
+        .patch(&format!("/api/admin/jobs/{lamc_job}/min-magpie-version"), json!({ "min_magpie_version": "0.3.0" }))
         .await;
     assert_eq!(status, StatusCode::OK, "{raised}");
     let (status, lowered) = admin
@@ -1344,7 +1344,7 @@ async fn a_job_playing_the_rollout_settings_needs_magpie_0_1_6() {
     let (status, body) =
         admin.put("/api/admin/jobs/allocations", json!({ "allocations": [{ "job_id": lamc_job, "allocation": 50 }] })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let (status, assignment) = claim(&admin.app, &[], "0.2.0", &[]).await;
+    let (status, assignment) = claim(&admin.app, &[], "0.3.0", &[]).await;
     assert_eq!(status, StatusCode::OK, "{assignment}");
     let request = &assignment["task_request"];
     assert_eq!(request["autoplay_static_bag"], json!(20), "{request}");
@@ -1358,10 +1358,10 @@ async fn a_job_playing_the_rollout_settings_needs_magpie_0_1_6() {
 
 // --- A-ADMIN-35 ---------------------------------------------------------------
 
-/// A-ADMIN-35: a player config opens with an opening book (MAGPIE 0.1.6):
+/// A-ADMIN-35: a player config opens with an opening book (MAGPIE 0.2.0):
 /// the one published for its lexicon, pinned on the config and shown by the
 /// reads, and refused for a lexicon with none. A games job with a book player
-/// needs MAGPIE 0.1.6; its tasks name the book per player and pin its bytes
+/// needs MAGPIE 0.2.0; its tasks name the book per player and pin its bytes
 /// in `expected_data` (role `book`, no tarball, no source). Refused: a book
 /// player in an opening-rack job, a job on another board than the book's,
 /// and two players with different books.
@@ -1404,11 +1404,11 @@ async fn a_player_opens_with_its_lexicons_opening_book() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
     assert_eq!(refused["fields"][0]["field"], "min_magpie_version", "{refused}");
     let why = refused["fields"][0]["message"].as_str().unwrap();
-    assert!(why.contains("booked's opening book") && why.contains("0.1.6"), "{why}");
+    assert!(why.contains("booked's opening book") && why.contains("0.2.0"), "{why}");
 
     // Another board than the book's.
     let other_board = Files { layout: db.input_data("layout", "other15").await, ..files };
-    let (status, refused) = admin.post("/api/admin/jobs", job(&other_board, &booked, &plain, "0.1.6")).await;
+    let (status, refused) = admin.post("/api/admin/jobs", job(&other_board, &booked, &plain, "0.2.0")).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
     assert!(message(&refused).contains("board other15"), "{refused}");
 
@@ -1443,12 +1443,12 @@ async fn a_player_opens_with_its_lexicons_opening_book() {
     .execute(&db.pool)
     .await
     .unwrap();
-    let (status, refused) = admin.post("/api/admin/jobs", job(&files, &booked, &reissued, "0.1.6")).await;
+    let (status, refused) = admin.post("/api/admin/jobs", job(&files, &booked, &reissued, "0.2.0")).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
     assert!(message(&refused).contains("MAGPIE plays one book"), "{refused}");
 
     // A book player against a bookless one.
-    let (status, created) = admin.post("/api/admin/jobs", job(&files, &booked, &plain, "0.1.6")).await;
+    let (status, created) = admin.post("/api/admin/jobs", job(&files, &booked, &plain, "0.2.0")).await;
     assert_eq!(status, StatusCode::CREATED, "{created}");
     let job_id = created["jobs"][0]["id"].as_str().unwrap().to_string();
     let (_, config) = admin.get(&format!("/api/jobs/{job_id}/config")).await;
@@ -1458,7 +1458,7 @@ async fn a_player_opens_with_its_lexicons_opening_book() {
     let (status, body) =
         admin.put("/api/admin/jobs/allocations", json!({ "allocations": [{ "job_id": job_id, "allocation": 50 }] })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let (status, assignment) = claim(&admin.app, &[], "0.1.6", &[]).await;
+    let (status, assignment) = claim(&admin.app, &[], "0.2.0", &[]).await;
     assert_eq!(status, StatusCode::OK, "{assignment}");
     let request = &assignment["task_request"];
     let seats: Vec<_> = ["player1", "player2"].iter().map(|seat| request[*seat]["opening_book"].clone()).collect();

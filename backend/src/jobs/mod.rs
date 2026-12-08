@@ -832,7 +832,7 @@ pub(crate) async fn insert_game_results(
 /// worker usually has them from -- a tarball rebuilt under the same name
 /// (MAGPIE-DATA `data-20260925`, 2026-11-02) left every job pinning the files
 /// it replaced with nothing a new contributor could install. A MAGPIE from
-/// before 0.1.6 ignores both and declines as it always did.
+/// before 0.2.0 ignores both and declines as it always did.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct ExpectedFile {
     pub role: String,

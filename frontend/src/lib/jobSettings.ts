@@ -63,13 +63,13 @@ export interface PlayerSettings {
   peg_nested_max_depth: number | null;
   peg_nested_strides: number[] | null;
   /**
-   * How a simmer's rollouts choose their plays (MAGPIE 0.1.6): null for a
+   * How a simmer's rollouts choose their plays (MAGPIE 0.2.0): null for a
    * static player; each search `{ enabled: false }` or on with every setting.
    */
   sim_finish: boolean | null;
   lamc: Lamc | null;
   rlamc: Rlamc | null;
-  /** The opening book it opens each game with (MAGPIE 0.1.6), or null. */
+  /** The opening book it opens each game with (MAGPIE 0.2.0), or null. */
   opening_book: OpeningBook | null;
 }
 
@@ -114,7 +114,7 @@ export interface JobConfig {
     threading_mode: 'igp' | 'pgp';
     /**
      * Until the bag holds this many tiles or fewer, both players play the
-     * top static-equity play (MAGPIE 0.1.6); 0 is never.
+     * top static-equity play (MAGPIE 0.2.0); 0 is never.
      */
     autoplay_static_bag: number;
   };
@@ -328,7 +328,7 @@ const levelValues =
     p.rlamc?.enabled ? p.rlamc.levels.map((level) => show(level[k])).join(', ') : '—';
 
 /**
- * The rollout finish, LAMC and RLAMC (MAGPIE 0.1.6), simulation rows. A
+ * The rollout finish, LAMC and RLAMC (MAGPIE 0.2.0), simulation rows. A
  * search's own settings are listed only when one of the players has it on,
  * "—" for one that does not; an RLAMC level setting lists every level's
  * value in order.

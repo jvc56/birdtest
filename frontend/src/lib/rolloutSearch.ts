@@ -1,5 +1,5 @@
 /**
- * How a simming player's rollouts choose their plays (MAGPIE 0.1.6): the
+ * How a simming player's rollouts choose their plays (MAGPIE 0.2.0): the
  * rollout finish, LAMC and RLAMC, per player, and a games or pairs job's
  * `autoplay_static_bag`. The server checks every value against MAGPIE's CLI
  * bounds (`backend/src/rollout_search.rs`) and fills what a request leaves
@@ -51,7 +51,7 @@ export type Rlamc =
   | { enabled: true; depth: number; pre_endgame: boolean; levels: RlamcLevel[] };
 
 /** The oldest MAGPIE that plays any of these: an older one ignores them. */
-export const ROLLOUT_MIN_MAGPIE = '0.1.6';
+export const ROLLOUT_MIN_MAGPIE = '0.2.0';
 
 /** Every play feature, as MAGPIE names them (`play_feature_get_name`). */
 export const PLAY_FEATURES = [
@@ -141,7 +141,7 @@ export const RLAMC_MIN_PLAY_ITERATIONS = 50;
 export const MAX_AUTOPLAY_STATIC_BAG = 100;
 
 /**
- * The opening book a player opens each game with (MAGPIE 0.1.6), as its
+ * The opening book a player opens each game with (MAGPIE 0.2.0), as its
  * config pins it: the published book for its lexicon, and what it was made
  * for. The server holds the list of published books.
  */
@@ -162,11 +162,11 @@ export interface RolloutPlayer {
   sim_finish: boolean | null;
   lamc: Lamc | null;
   rlamc: Rlamc | null;
-  /** Not a rollout setting, but one MAGPIE 0.1.6 plays too; absent is none. */
+  /** Not a rollout setting, but one MAGPIE 0.2.0 plays too; absent is none. */
   opening_book?: OpeningBook | null;
 }
 
-/** What of a player needs MAGPIE 0.1.6, in words; empty for none. */
+/** What of a player needs MAGPIE 0.2.0, in words; empty for none. */
 export function newerBuildUses(p: RolloutPlayer): string[] {
   const uses: string[] = [];
   if (p.sim_finish) uses.push('rollout finish');
@@ -177,7 +177,7 @@ export function newerBuildUses(p: RolloutPlayer): string[] {
 }
 
 /**
- * Why a job with these players and static bag needs MAGPIE 0.1.6, or null
+ * Why a job with these players and static bag needs MAGPIE 0.2.0, or null
  * when it plays the same on an older build.
  */
 export function rolloutFloorReason(
@@ -193,7 +193,7 @@ export function rolloutFloorReason(
   return reasons.length ? [...new Set(reasons)].join(', ') : null;
 }
 
-/** Whether `floor` is too old for a job that needs MAGPIE 0.1.6. */
+/** Whether `floor` is too old for a job that needs MAGPIE 0.2.0. */
 export function belowRolloutFloor(floor: string): boolean {
   return !versionAtLeast(floor, ROLLOUT_MIN_MAGPIE);
 }

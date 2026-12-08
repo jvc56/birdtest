@@ -1,5 +1,5 @@
 -- 2026-12-08: a player that opens each game with an opening book's best play
--- (MAGPIE 0.1.6; contract in `opening_book.rs`).
+-- (MAGPIE 0.2.0; contract in `opening_book.rs`).
 --
 -- MAGPIE main added opening books: the best play for every full rack, from
 -- an opening-rack job here, which autoplay plays on a game's first turn for a

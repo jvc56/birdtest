@@ -144,7 +144,7 @@
     }
   }
   $: if (jobType === 'opening_rack' && !selectedStatic) raiseFloorFor(maxResults);
-  // A job that plays any of MAGPIE 0.1.6's rollout settings -- a player's
+  // A job that plays any of MAGPIE 0.2.0's rollout settings -- a player's
   // rollout finish, LAMC or RLAMC, or a static opening -- needs that build: an
   // older one plays without them. Its floor is raised to match when it is
   // older, once per change of what needs it, so a floor typed afterwards

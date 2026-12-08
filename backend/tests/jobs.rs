@@ -220,7 +220,7 @@ async fn each_job_type_stores_every_setting_it_was_created_with() {
     let (status, created) = admin
         .create_job(json!({
             "job_type": "game_pairs", "variant": "classic",
-            "letterdist_id": ld, "layout_id": layout, "min_magpie_version": "0.1.6",
+            "letterdist_id": ld, "layout_id": layout, "min_magpie_version": "0.2.0",
             "player_config_ids": [p2, p1], "pairs_per_batch": 3,
             "test_enabled": true,
             "min_pairs": 10, "max_pairs": 500, "confidence_pct": 90.0,

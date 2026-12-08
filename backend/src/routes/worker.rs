@@ -1913,7 +1913,7 @@ mod contract_fixtures {
     /// with every setting, and null for a static player -- and a games or
     /// pairs request `autoplay_static_bag`, no other request type one. The
     /// games fixture's simmer has all three on, a deeper RLAMC included, so
-    /// every key MAGPIE 0.1.6 reads is in a fixture.
+    /// every key MAGPIE 0.2.0 reads is in a fixture.
     #[test]
     fn every_player_states_its_rollout_search_and_games_their_static_bag() {
         let lamc_keys = [

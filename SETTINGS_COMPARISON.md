@@ -246,21 +246,21 @@ The 82 "Not stored" rows break down as follows:
 | 178 | `VERSION` | `version` | command | Recorded | Not a setting. Each claim records the worker's version in `task_claims.magpie_version` ([L932](backend/migrations/0001_initial.sql#L932)); each job sets a floor in `jobs.min_magpie_*` ([L441](backend/migrations/0001_initial.sql#L441)). |
 | 179 | `BUILDERS` | `builders` | command | Recorded | Not a setting. The server asks its own MAGPIE and records the answer in `derived_data.builder` ([L314](backend/migrations/0001_initial.sql#L314)). |
 
-### Rollout search and the static opening (MAGPIE 0.1.6)
+### Rollout search and the static opening (MAGPIE 0.2.0)
 
 MAGPIE main added the rollout finish, LAMC, RLAMC and the static opening after
 the commit the list above counts, and `contribute` forced them off until
 birdtest stated them (migration `0005_rollout_search.sql`, contract in
 [`rollout_search.rs`](backend/src/rollout_search.rs)). Each is now stored and
 stated on every request it applies to, and a job that turns any of them on
-needs a MAGPIE floor of at least 0.1.6. Defaults are in
+needs a MAGPIE floor of at least 0.2.0. Defaults are in
 [`magpie_defaults.rs`](backend/src/magpie_defaults.rs), each beside the MAGPIE
 constant it copies; bounds are the CLI's (`config_load_lamc`,
 `config_load_rlamc`, `config_load_rollout_search`).
 
 | MAGPIE argument(s) | Status | birdtest |
 |---|---|---|
-| `sfinish`, `sfinish1`, `sfinish2` | Stored | `player_configs.sim_finish`, null for a static player. `false` unless the config says otherwise: the CLI's default is on, but every simmer before 0.1.6 played with it off (`contribute` forced it), so the backfill and the default keep that |
+| `sfinish`, `sfinish1`, `sfinish2` | Stored | `player_configs.sim_finish`, null for a static player. `false` unless the config says otherwise: the CLI's default is on, but every simmer before 0.2.0 played with it off (`contribute` forced it), so the backfill and the default keep that |
 | `lamc`, `lamc1`, `lamc2` | Stored | `player_configs.lamc` (JSONB) `enabled`, null for a static player |
 | `lamcpool`, `lamckeep`, `lamcseed`, `lamcshallow`, `lamcrounds`, `lamcstable`, `lamcexplore`, `lamcuniverse`, `lamcevaluated`, `lamcmaxbag`, `lamcfinal`, `lamcfinalstatic`, `lamcrefine`, `lamctwins`, `lamclength`, `lamcbeta`, `lamcfeatures` | Stored | `player_configs.lamc`'s `pool_size`, `keep`, `seed_plays`, `shallow_samples`, `max_rounds`, `stable_rounds`, `explore_share`, `max_universe`, `max_evaluated`, `max_bag`, `num_finalists`, `static_finalists`, `refine`, `skip_twins`, `length_scale`, `ucb_beta`, `features` (lower-case names). Run-wide on the CLI; birdtest states them per player, and only when that player's LAMC is on. With RLAMC on too, `max_rounds` and `max_evaluated` default to 24 and 256, as the CLI sets them. The CLI does not hold `keep` to `pool_size` (`lamc.c` clamps it), so neither does birdtest |
 | `rlamc`, `rlamc1`, `rlamc2` | Stored | `player_configs.rlamc` (JSONB) `enabled`, null for a static player; on, a simmer's `min_play_iterations` defaults to 50 (`RLAMC_DEFAULT_SIM_MIN_PLAY_ITERATIONS`) rather than 500 |
@@ -272,7 +272,7 @@ The time-limit default RLAMC sets on the CLI (180 seconds) does not apply: a
 simmer's `time_limit_secs` is always 0 in birdtest, so its results do not
 depend on the machine that ran it.
 
-### Opening books and inference carry-over (MAGPIE 0.1.6)
+### Opening books and inference carry-over (MAGPIE 0.2.0)
 
 MAGPIE main also added opening books and inference carry-over. A player may
 open with a book (migration `0006_opening_book.sql`, contract in
@@ -496,7 +496,7 @@ the same names.
 | 12 | Generations | leave | `cardinality(target_rack_counts)` | `leavegen` |
 | 13 | Target Per Rack | leave | `target_rack_counts` | `leavegen` targets |
 | 14 | Sim Cutoff | games, pairs, opening racks | `jobs.sim_cutoff` | `cutoff` |
-| 14a | Static Opening ("no", or "until bag ≤ 10") | games, pairs | `autoplay_static_bag` | `apstaticbag` (MAGPIE 0.1.6) |
+| 14a | Static Opening ("no", or "until bag ≤ 10") | games, pairs | `autoplay_static_bag` | `apstaticbag` (MAGPIE 0.2.0) |
 | 15 | Minimum Games / Minimum Pairs | games, pairs with the test on | `min_games` / `min_pairs` | n/a |
 | 16 | Games Per Task / Pairs Per Task | games, pairs, leave | `games_per_batch` / `pairs_per_batch` / `num_iterations` | `autoplay <num_games>`; leave: game cap per task |
 | 17 | Racks Per Task | opening racks, leave | `racks_per_batch` / `racks_per_task` | `rack` batch; `leave_requests.forced_racks` |

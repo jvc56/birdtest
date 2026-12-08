@@ -1,4 +1,4 @@
-//! Opening books (MAGPIE 0.1.6): a player that opens every game with the
+//! Opening books (MAGPIE 0.2.0): a player that opens every game with the
 //! best play an opening book holds for its rack.
 //!
 //! MAGPIE-DATA's opening book is what an opening-rack job here found for every

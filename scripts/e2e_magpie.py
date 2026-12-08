@@ -17,7 +17,7 @@ Each case is selectable with `--cases` (default: every M case):
   universe: the slow one.
 - `M-5` A worker whose data does not match the job's digests, for a file the
   server cannot send it, declines with `missing_data`, the gap reaches
-  `worker_data_gaps`, and nothing is stored. (From MAGPIE 0.1.6 the file is
+  `worker_data_gaps`, and nothing is stored. (From MAGPIE 0.2.0 the file is
   the job's leaves with their object taken off the row; before it, the letter
   distribution, which that MAGPIE could not fetch.)
 - `M-6` A worker below a job's version floor never runs it. The real server
@@ -59,7 +59,7 @@ Each case is selectable with `--cases` (default: every M case):
   job pins fetches both from the server, into a directory of its own inside
   its data directory, and plays: its own files are untouched, the fetched
   ones have the pinned digests, nothing is declined, and a second run fetches
-  nothing. Skipped below MAGPIE 0.1.6.
+  nothing. Skipped below MAGPIE 0.2.0.
 
 And one case that is not a test: `capture` runs one job of each type through
 `scripts/capture_contract.py`'s recording proxy and writes the contract
@@ -804,7 +804,7 @@ def case_leave(ctx: Context) -> None:
 
 
 # The first MAGPIE that fetches a pinned file it does not have.
-FETCH_MIN_MAGPIE = "0.1.6"
+FETCH_MIN_MAGPIE = "0.2.0"
 
 
 def fetches_inputs(ctx: Context) -> bool:
@@ -816,7 +816,7 @@ def case_missing_data(ctx: Context) -> None:
     and that cannot get the pinned one from the server, declines with
     `missing_data` rather than contributing.
 
-    A MAGPIE that fetches (0.1.6) is given a file the server does not hold:
+    A MAGPIE that fetches (0.2.0) is given a file the server does not hold:
     the job's leaves, with the object taken off their row for the length of
     the case -- what a win% model imported before the server stored them
     looks like. An older one cannot fetch anything, so any file will do, and
@@ -1292,7 +1292,7 @@ def case_rack_info_table(ctx: Context) -> None:
         log(f"M-10: dispatched only after the build; the worker's {table}.rit matches "
             f"{server_hash[:12]} and played 4 games with it")
 
-        # A worker whose leaves are not the job's fetches them (MAGPIE 0.1.6)
+        # A worker whose leaves are not the job's fetches them (MAGPIE 0.2.0)
         # and builds the table from the fetched file, beside it: the same
         # bytes as the server's, and nothing built into its own lexica, where
         # a table of that name would be one made from its own leaves.

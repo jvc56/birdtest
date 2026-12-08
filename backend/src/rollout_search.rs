@@ -1,8 +1,8 @@
-//! How a simming player's rollouts choose their plays (MAGPIE 0.1.6): the
+//! How a simming player's rollouts choose their plays (MAGPIE 0.2.0): the
 //! rollout finish, LAMC and RLAMC, all per player, and the run-wide
 //! `autoplay_static_bag` of a games or game-pairs job.
 //!
-//! MAGPIE before 0.1.6 has none of them and `contribute` before it forced all
+//! MAGPIE before 0.2.0 has none of them and `contribute` before it forced all
 //! of them off, so every config made before this played with them off. A
 //! simming player states all three (`sim_finish`, `lamc`, `rlamc`), off or on;
 //! a static one none, as with every simulation setting. LAMC and RLAMC are
@@ -26,7 +26,7 @@ use serde_json::{Map, Value};
 /// keys and plays with all of them off, so a job that turns any on needs it
 /// as its floor (`routes::admin`'s `rollout_floor_problem`).
 pub const MIN_MAGPIE_VERSION: crate::version::Version =
-    crate::version::Version { major: 0, minor: 1, patch: 6 };
+    crate::version::Version { major: 0, minor: 2, patch: 0 };
 
 // MAGPIE's limits, by the names it gives them.
 

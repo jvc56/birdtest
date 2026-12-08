@@ -121,17 +121,17 @@ pub struct PlayerSpec {
     pub peg_nested_cand_caps: Option<Vec<i32>>,
     pub peg_nested_max_depth: Option<i32>,
     pub peg_nested_strides: Option<Vec<i32>>,
-    /// How a simmer's rollouts choose their plays (MAGPIE 0.1.6, see
+    /// How a simmer's rollouts choose their plays (MAGPIE 0.2.0, see
     /// [`crate::rollout_search`]): the rollout finish (`-sfinish1`), LAMC and
     /// RLAMC. Simulation settings, so null for a static player and stated by
     /// every simmer, each search `{"enabled": false}` when off and with every
-    /// one of its settings when on. MAGPIE before 0.1.6 ignores them and plays
-    /// with all three off; a job that turns one on has 0.1.6 as its floor.
+    /// one of its settings when on. MAGPIE before 0.2.0 ignores them and plays
+    /// with all three off; a job that turns one on has 0.2.0 as its floor.
     pub sim_finish: Option<bool>,
     pub lamc: Option<crate::rollout_search::Lamc>,
     pub rlamc: Option<crate::rollout_search::Rlamc>,
     /// The opening book this player opens each game with, by name (MAGPIE
-    /// 0.1.6, see [`crate::opening_book`]), or `None` for none. Stated by every
+    /// 0.2.0, see [`crate::opening_book`]), or `None` for none. Stated by every
     /// player, null when it has none; its bytes are pinned in `expected_data`
     /// (role `book`). Only a games or game-pairs player has one: the server
     /// refuses a book player for the other job types, and MAGPIE refuses a
@@ -288,9 +288,9 @@ pub struct GameRequest {
     /// own; it changes nothing for static players.
     pub threading_mode: String,
     /// Until the bag holds this many tiles or fewer, both players play the
-    /// top static-equity play (MAGPIE 0.1.6's `-apstaticbag`), so a pair
+    /// top static-equity play (MAGPIE 0.2.0's `-apstaticbag`), so a pair
     /// reaches the same late position before its players' choices differ. The
-    /// job's, 0 (never) unless it says otherwise; a job above 0 has 0.1.6 as
+    /// job's, 0 (never) unless it says otherwise; a job above 0 has 0.2.0 as
     /// its floor. Stated on games and pairs requests only.
     pub autoplay_static_bag: i32,
     pub player1: PlayerSpec,

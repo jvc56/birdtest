@@ -68,7 +68,7 @@
   // scenarios with endgame solves, so it cannot run without one.
   let solveEndgame = false;
   // Its first move of each game from the opening book published for its
-  // lexicon (MAGPIE 0.1.6), for games and game-pairs jobs.
+  // lexicon (MAGPIE 0.2.0), for games and game-pairs jobs.
   let openingBook = false;
   // MAGPIE's own `eplies` default. The server has none to fill in: the depth
   // is the endgame's switch (0 is off), so the form always states it.
@@ -87,7 +87,7 @@
   let pegNestedMaxDepth: number | '' = '';
   let pegNestedStrides = '';
   $: if (!solveEndgame) runPeg = false;
-  // How a simmer's rollouts choose their plays (MAGPIE 0.1.6): all off unless
+  // How a simmer's rollouts choose their plays (MAGPIE 0.2.0): all off unless
   // asked for. A blank number is MAGPIE's default, which the server writes
   // into the config; the placeholders show it.
   let simFinish = false;

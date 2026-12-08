@@ -15,8 +15,8 @@ import {
 const off = { sim_finish: false, lamc: { enabled: false as const }, rlamc: { enabled: false as const } };
 const staticPlayer = { sim_finish: null, lamc: null, rlamc: null };
 
-describe('F-ROLL-1 rollout search: what needs MAGPIE 0.1.6', () => {
-  it('names what of a player or job needs 0.1.6, and nothing for one with all of it off', () => {
+describe('F-ROLL-1 rollout search: what needs MAGPIE 0.2.0', () => {
+  it('names what of a player or job needs 0.2.0, and nothing for one with all of it off', () => {
     expect(newerBuildUses(off)).toEqual([]);
     expect(newerBuildUses(staticPlayer)).toEqual([]);
     expect(newerBuildUses({ ...off, sim_finish: true })).toEqual(['rollout finish']);
@@ -32,7 +32,7 @@ describe('F-ROLL-1 rollout search: what needs MAGPIE 0.1.6', () => {
       "booked's opening book"
     );
     expect(belowRolloutFloor('0.1.5')).toBe(true);
-    expect(belowRolloutFloor('0.1.6')).toBe(false);
+    expect(belowRolloutFloor('0.2.0')).toBe(false);
     expect(belowRolloutFloor('1.0')).toBe(false);
   });
 

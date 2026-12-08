@@ -217,7 +217,7 @@ async fn update_min_magpie_version(
         reissuing.unwrap_or(1),
         floor,
     );
-    // And one that plays MAGPIE 0.1.6's rollout settings, that build.
+    // And one that plays MAGPIE 0.2.0's rollout settings, that build.
     let (players, static_bag) = job_rollout_settings(&mut tx, id).await?;
     let err = rollout_floor_problem(&mut tx, err, &players, static_bag, floor).await?;
     if !err.fields.is_empty() {
@@ -823,7 +823,7 @@ struct CreatePlayerConfigBody {
     peg_nested_max_depth: Option<i32>,
     #[serde(default)]
     peg_nested_strides: Option<Vec<i32>>,
-    /// How a simmer's rollouts choose their plays (MAGPIE 0.1.6): the rollout
+    /// How a simmer's rollouts choose their plays (MAGPIE 0.2.0): the rollout
     /// finish, and LAMC and RLAMC, each `{"enabled": false}` or
     /// `{"enabled": true, ...}` with any of its settings (the rest MAGPIE's
     /// defaults). Simulation settings: absent or null for a static player,
@@ -837,7 +837,7 @@ struct CreatePlayerConfigBody {
     #[serde(default)]
     rlamc: Option<serde_json::Value>,
     /// Whether the player opens each game with the opening book's best play
-    /// for its rack (MAGPIE 0.1.6): the published book for its lexicon
+    /// for its rack (MAGPIE 0.2.0): the published book for its lexicon
     /// ([`crate::opening_book::BOOKS`]), pinned on the config. Absent or false
     /// is none. For games and game-pairs jobs; static or simming alike.
     #[serde(default)]
@@ -1550,11 +1550,11 @@ struct CreateJobBody {
     /// `PATCH /api/admin/jobs/:id/time-limit`.
     #[serde(default)]
     max_task_seconds: Option<i32>,
-    /// A games or pairs job's `-apstaticbag` (MAGPIE 0.1.6): until the bag
+    /// A games or pairs job's `-apstaticbag` (MAGPIE 0.2.0): until the bag
     /// holds this many tiles or fewer, both players play the top
     /// static-equity play. 0 to [`crate::rollout_search::MAX_AUTOPLAY_STATIC_BAG`],
     /// 0 (never) when left out; refused on any other job type, whose requests
-    /// carry none. Above 0 the job needs MAGPIE 0.1.6 ([`rollout_floor_problem`]).
+    /// carry none. Above 0 the job needs MAGPIE 0.2.0 ([`rollout_floor_problem`]).
     #[serde(default)]
     autoplay_static_bag: Option<i32>,
     #[serde(flatten)]
@@ -2097,7 +2097,7 @@ fn reissue_floor_problem(
     }
 }
 
-/// A job that plays any of MAGPIE 0.1.6's rollout settings -- a simming
+/// A job that plays any of MAGPIE 0.2.0's rollout settings -- a simming
 /// player's rollout finish, LAMC or RLAMC, or a games or pairs job's
 /// `autoplay_static_bag` above 0 -- needs that build: an older one ignores
 /// them and plays every task with all of them off, and nothing in its result

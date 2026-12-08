@@ -1,5 +1,5 @@
 -- 2026-12-05: how a simming player's rollouts choose their plays, and a
--- games or pairs job's static opening (MAGPIE 0.1.6; contract in
+-- games or pairs job's static opening (MAGPIE 0.2.0; contract in
 -- `rollout_search.rs`).
 --
 -- MAGPIE main added the rollout finish (-sfinish1/-sfinish2), LAMC (-lamc1

@@ -402,7 +402,7 @@ async fn a_claim_states_its_digests_and_a_missing_data_decline_releases_it_at_on
     for file in files {
         // What MAGPIE reads, and nothing it does not: a field the client
         // never looks at is one to keep in step for no one. (`bytes` and
-        // `sources` are read from MAGPIE 0.1.6, which fetches a file it does
+        // `sources` are read from MAGPIE 0.2.0, which fetches a file it does
         // not have.)
         let mut keys: Vec<&str> = file.as_object().unwrap().keys().map(String::as_str).collect();
         keys.sort_unstable();

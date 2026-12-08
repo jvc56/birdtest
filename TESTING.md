@@ -490,7 +490,7 @@ process environment, so no test mutates `std::env` under another.
 
 ### `U-ROLL-*` — rollout search (`rollout_search.rs`)
 
-A simmer's rollout finish, LAMC and RLAMC (MAGPIE 0.1.6), as player-config
+A simmer's rollout finish, LAMC and RLAMC (MAGPIE 0.2.0), as player-config
 creation reads them from a body.
 
 - `U-ROLL-1` Left out, all three are off (`false`, `{"enabled": false}`); a
@@ -1101,7 +1101,7 @@ Each entry's tests are the `describe` block named for its id.
 
 ### `F-ROLL-*` — `lib/rolloutSearch.ts`
 
-- `F-ROLL-1` What needs MAGPIE 0.1.6 (`newerBuildUses`, `rolloutFloorReason`,
+- `F-ROLL-1` What needs MAGPIE 0.2.0 (`newerBuildUses`, `rolloutFloorReason`,
   `belowRolloutFloor`): a player's rollout finish, LAMC and RLAMC, and a job's
   static bag above 0, named in words, and nothing for a job with all of them
   off; the form's numeric settings are MAGPIE's, each with its CLI bounds and
@@ -1110,7 +1110,7 @@ Each entry's tests are the `describe` block named for its id.
 
 ### `F-BOOK-*` — opening books
 
-- `F-BOOK-1` A player's opening book needs MAGPIE 0.1.6 (`newerBuildUses`),
+- `F-BOOK-1` A player's opening book needs MAGPIE 0.2.0 (`newerBuildUses`),
   leads its summary ("CSW24 opening book · static, by equity"), and is a key
   row ("CSW24 (book-CSW24-20261206)" or "none") listed only beside a player
   with one, unused in an opening-rack or leave job. *(Covered:
@@ -3589,7 +3589,7 @@ below.
   `admin_routes::a_jobs_magpie_floor_is_changed_on_its_own_in_any_state`,
   `audit::every_destructive_admin_action_writes_exactly_its_record`; that only
   an admin may, by `A-AUTHZ`.)*
-- `A-ADMIN-33` **A simmer states its rollout search** (MAGPIE 0.1.6): the
+- `A-ADMIN-33` **A simmer states its rollout search** (MAGPIE 0.2.0): the
   rollout finish, LAMC and RLAMC are off when its body leaves them out, and a
   search turned on takes MAGPIE's defaults for what it leaves out -- LAMC's
   larger surrogate and rounds, and a per-play minimum of 50 rather than 500,
@@ -3599,21 +3599,21 @@ below.
   `rlamc.levels[0].search`). *(Covered:
   `admin_routes::a_simmer_states_its_rollout_search_and_a_static_player_none`;
   the rules one by one, `U-ROLL-*`.)*
-- `A-ADMIN-34` **A job playing them needs MAGPIE 0.1.6.** A games or pairs job
+- `A-ADMIN-34` **A job playing them needs MAGPIE 0.2.0.** A games or pairs job
   whose `autoplay_static_bag` is above 0, or any job with a player whose
   rollout finish, LAMC or RLAMC is on, is refused on `min_magpie_version`
-  below 0.1.6, naming what needs it; created at 0.1.6, its floor cannot be
+  below 0.2.0, naming what needs it; created at 0.2.0, its floor cannot be
   lowered past it by `PATCH .../min-magpie-version`, and can be raised. A job
   with all of them off keeps any floor. `autoplay_static_bag` is 0 unless
   stated, 0 to 100, and refused on an opening-rack or leave job; the job's
   settings show it, and a task claimed from it carries the player's settings
   and the bag. *(Covered:
-  `admin_routes::a_job_playing_the_rollout_settings_needs_magpie_0_1_6`.)*
+  `admin_routes::a_job_playing_the_rollout_settings_needs_magpie_0_2_0`.)*
 - `A-ADMIN-35` **A player opens with its lexicon's opening book.** A config
   with `opening_book: true` pins the book published for its lexicon (name,
   release, sha256), which the admin and public reads return, and one on a
   lexicon with none is refused on `opening_book`. A games job with a book
-  player is refused below a floor of 0.1.6, naming the book; on another board
+  player is refused below a floor of 0.2.0, naming the book; on another board
   than the book's; and with two players on different books. An opening-rack
   job with a book player is refused on `player_config_id`, before its floor
   is. A task claimed from a book job names the book on its player and null on
@@ -4071,8 +4071,8 @@ copy.
   every one of its settings (RLAMC one level per depth), a static player each
   null. A games or pairs request states `autoplay_static_bag`, and no other
   request type does. `assignment-games.json`'s simmer has all three on, a
-  two-level RLAMC included, and a static bag of 10, at a floor of 0.1.6, so
-  every key MAGPIE 0.1.6 reads is in a fixture. *(Covered:
+  two-level RLAMC included, and a static bag of 10, at a floor of 0.2.0, so
+  every key MAGPIE 0.2.0 reads is in a fixture. *(Covered:
   `contract_fixtures::every_player_states_its_rollout_search_and_games_their_static_bag`.)*
 - `C-15` Every player in every assignment fixture states `opening_book`, null
   in all of them (MAGPIE's tests run the fixtures, and no test machine holds a
@@ -4483,14 +4483,14 @@ surfacing the mismatch as a red build rather than as a dead job in production.
   send it, declines with `missing_data`
   rather than contributing unverified results. *(Covered: `case_missing_data`
   — the gap names the file with both digests, and nothing is stored. From
-  MAGPIE 0.1.6 the file is the job's leaves, with the object taken off their
+  MAGPIE 0.2.0 the file is the job's leaves, with the object taken off their
   row for the case; an older MAGPIE fetches nothing, and is given an altered
   letter distribution as before.)*
 - `M-20` A worker whose letter distribution and leaves are not the ones the job
   pins fetches both from the server — one from its row, one from the object
   store — into `data/birdtest/<digest>/`, and plays: nothing is declined, the
   fetched files have the pinned digests, its own files are untouched, and a
-  second run fetches nothing. Skipped below MAGPIE 0.1.6. *(Covered:
+  second run fetches nothing. Skipped below MAGPIE 0.2.0. *(Covered:
   `case_fetched_inputs`.)*
 - `M-6` A worker below the job's version floor never runs the job. The real
   server filters below-floor jobs out before dispatch, so a real worker is told
@@ -4517,7 +4517,7 @@ surfacing the mismatch as a red build rather than as a dead job in production.
   real `magpie contribute` builds a table whose hash matches the server's and
   plays with it. *(Covered: `case_rack_info_table`, on MAGPIE's two-letter test
   lexicon and distribution (`CSW21_ab`, `english_ab`), so the table is small
-  and quick rather than 1.9 GB. From MAGPIE 0.1.6 a second worker, whose
+  and quick rather than 1.9 GB. From MAGPIE 0.2.0 a second worker, whose
   leaves are not the job's, fetches them and builds the same table from the
   fetched file, beside it in `data/birdtest/` and not in its own lexica.)*
 - `M-11` A worker whose derived file does not match declines with
