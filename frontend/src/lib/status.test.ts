@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { backupStatus, fileStatus, jobStatus } from './status';
+import { archiveStatus, backupStatus, fileStatus, jobStatus } from './status';
 
 describe('F-STATUS-1 status pills', () => {
   it("gives a job's status its icon, completed grey rather than the links' blue", () => {
@@ -19,5 +19,16 @@ describe('F-STATUS-1 status pills', () => {
     expect(fileStatus('building').icon).toBe('spin');
     expect(backupStatus(true)).toEqual({ word: 'ok', tone: 'green', icon: 'check' });
     expect(backupStatus(false)).toMatchObject({ word: 'failed', tone: 'red' });
+  });
+});
+
+describe('archiveStatus', () => {
+  it('says archived once the search reads the archive, and nothing before', () => {
+    for (const state of ['serving', 'freeing', 'archived']) {
+      expect(archiveStatus(state)).toEqual({ word: 'archived', tone: 'grey', icon: 'box' });
+    }
+    for (const state of ['building', 'failed', null, undefined]) {
+      expect(archiveStatus(state)).toBeNull();
+    }
   });
 });

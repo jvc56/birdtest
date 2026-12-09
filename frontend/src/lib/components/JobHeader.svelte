@@ -10,6 +10,8 @@
   import { jobTypeLabel } from '$lib/format';
   import { playerSummary, unusedPlayerSettings, type JobConfig } from '$lib/jobSettings';
   import JobStatusBadge from './JobStatusBadge.svelte';
+  import StatusPill from './StatusPill.svelte';
+  import { archiveStatus } from '$lib/status';
 
   export let job: JobStats['job'];
   export let config: JobConfig | null;
@@ -21,6 +23,9 @@
   ];
 
   $: title = job.title.trim();
+  // An archived opening-rack job says so beside its status: its rack search
+  // reads the archive, and nothing about it changes again.
+  $: archived = archiveStatus(job.archive);
   $: unused = config ? unusedPlayerSettings(config) : new Set<string>();
   $: players = config?.players ?? [];
   // A games or pairs job's two players have seats; a lone player has none.
@@ -31,6 +36,14 @@
   <div class="flex flex-wrap items-center gap-3">
     <h1 class="text-2xl font-semibold [overflow-wrap:anywhere]">{title || jobTypeLabel(job.job_type)}</h1>
     <JobStatusBadge status={job.status} />
+    {#if archived}
+      <StatusPill
+        tone={archived.tone}
+        icon={archived.icon}
+        title="Its analyses are kept in the archive: the rack search and the download work as before."
+        data-testid="job-archived">{archived.word}</StatusPill
+      >
+    {/if}
     <slot />
   </div>
   {#if players.length}

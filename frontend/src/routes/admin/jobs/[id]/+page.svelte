@@ -5,6 +5,7 @@
   import {
     api,
     ApiError,
+    type ArchiveDetail,
     type ArtifactRebuild,
     type DataGap,
     type SkippedTable,
@@ -108,6 +109,11 @@
   // is older than the start, and would put "Export results" back.
   let exportGen = 0;
   let exportPoll: number | undefined;
+  // The job's archive and why it cannot be archived, if it cannot; null until
+  // read. Polled while one is being built or freed.
+  let archive: ArchiveDetail | null = null;
+  let archiveError = '';
+  let archivePoll: number | undefined;
   // Set when the page goes, so a request in flight then schedules nothing.
   let destroyed = false;
 
@@ -136,6 +142,7 @@
     exportError = '';
     window.clearTimeout(retry);
     window.clearTimeout(exportPoll);
+    window.clearTimeout(archivePoll);
   }
 
   async function reload() {
@@ -150,11 +157,12 @@
         .then((value) => (config = value))
         .catch(() => {});
     }
-    const [job, gapsRead, exportRead, skippedRead] = await Promise.allSettled([
+    const [job, gapsRead, exportRead, skippedRead, archiveRead] = await Promise.allSettled([
       api.job(jobId),
       api.jobDataGaps(jobId),
       fetchExport(),
-      api.jobSkippedTables(jobId)
+      api.jobSkippedTables(jobId),
+      api.jobArchive(jobId)
     ]);
     if (gen !== reloadGen || destroyed) return;
     reloading = false;
@@ -169,6 +177,8 @@
     if (exportRead.status === 'fulfilled') {
       if (exportGen === exportGenAtStart) applyExport(exportRead.value);
     } else if (!gone && exportGen === exportGenAtStart) exportError = `Could not check the export: ${(exportRead.reason as Error).message}`;
+    if (archiveRead.status === 'fulfilled') applyArchive(archiveRead.value);
+    else if (!gone) archiveError = `Could not check the archive: ${(archiveRead.reason as Error).message}`;
     if (gone) return;
     loadError = failures.length ? `Could not load all of this job: ${[...new Set(failures)].join('; ')}` : '';
     // And again in a few seconds: an inactive job sends no live payload.
@@ -242,6 +252,61 @@
     }
   }
 
+  // An archive is built and freed on a background task: polled while it is.
+  function applyArchive(value: ArchiveDetail) {
+    archive = value;
+    archiveError = '';
+    const state = value.archive?.state;
+    if (state === 'building' || state === 'serving' || state === 'freeing') pollArchive();
+  }
+
+  function pollArchive() {
+    window.clearTimeout(archivePoll);
+    if (destroyed || gone) return;
+    archivePoll = window.setTimeout(async () => {
+      try {
+        const before = archive?.archive?.state;
+        applyArchive(await api.jobArchive(jobId));
+        // The header's chip and the actions follow the archive's state.
+        if (archive?.archive?.state !== before) reload();
+      } catch (e) {
+        if (goneIf(e)) return;
+        archiveError = `Could not check the archive: ${(e as Error).message}`;
+        pollArchive();
+      }
+    }, 3000);
+  }
+
+  function gigabytes(bytes: number): string {
+    return bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : megabytes(bytes);
+  }
+
+  function startArchive() {
+    if (busy || !stats) return;
+    const racks = stats.opening_racks?.racks_analyzed ?? 0;
+    const freed = archive?.estimated_bytes_freed;
+    if (
+      !confirm(
+        `Archive this job? Its ${racks.toLocaleString()} analysed racks' analyses` +
+          (freed ? ` (about ${gigabytes(freed)} of the database)` : '') +
+          ', its rack standings and its tasks\' requests are deleted from the database once a copy ' +
+          'of its final export and a rack search are in the artifact store and checked. ' +
+          'What stays: the download, the rack search and random rack, its tasks, contributors and counters. ' +
+          'It is frozen from then on: no consensus change, export or reactivation. ' +
+          'This cannot be undone from the site (RUNBOOK: restoring the rows from a nightly dump).'
+      )
+    )
+      return;
+    run(async () => {
+      await api.startArchive(jobId);
+    }, 'Archiving: the export is copied and the rack search written and checked first; nothing is deleted until then.');
+  }
+
+  $: archiveState = archive?.archive?.state ?? null;
+  $: archiving = archiveState === 'building' || archiveState === 'serving' || archiveState === 'freeing';
+  // Archived, or being archived: what would change the job is refused.
+  $: frozen = archiving || archiveState === 'archived';
+
   $: exportView = stats
     ? exportSummary(jobExport, stats.job)
     : { label: null, note: null, button: 'Export results' };
@@ -264,6 +329,7 @@
     return () => {
       destroyed = true;
       window.clearTimeout(exportPoll);
+      window.clearTimeout(archivePoll);
       window.clearTimeout(retry);
       unsubscribe();
     };
@@ -344,7 +410,9 @@
     if (busy) return;
     if (
       !confirm(
-        'Purge this job? Every task, claim and result it holds is deleted and the job starts over, inactive at 0% until you give it an allocation. This cannot be undone.'
+        'Purge this job? Every task, claim and result it holds is deleted and the job starts over, inactive at 0% until you give it an allocation.' +
+          (archiveState === 'archived' ? ' Its archive -- the download and the rack search -- is deleted too.' : '') +
+          ' This cannot be undone.'
       )
     )
       return;
@@ -390,7 +458,13 @@
 
   async function remove() {
     if (busy) return;
-    if (!confirm('Delete this job and every task and result it holds? This cannot be undone.'))
+    if (
+      !confirm(
+        'Delete this job and every task and result it holds?' +
+          (archiveState === 'archived' ? ' Its archive -- the download and the rack search -- is deleted too.' : '') +
+          ' This cannot be undone.'
+      )
+    )
       return;
     busy = true;
     error = '';
@@ -409,6 +483,7 @@
 {#if error}<p class="mb-4 text-destructive">{error}</p>{/if}
 {#if loadError}<p class="mb-4 text-destructive">{loadError}</p>{/if}
 {#if exportError}<p class="mb-4 text-destructive">{exportError}</p>{/if}
+{#if archiveError}<p class="mb-4 text-destructive">{archiveError}</p>{/if}
 {#if notice}<p class="mb-4 text-success">{notice}</p>{/if}
 
 {#if !stats}
@@ -502,7 +577,12 @@
         >
           Force complete
         </button>
-        <button class="btn-secondary" disabled={busy || gone} on:click={purge}>Purge results</button>
+        <button
+          class="btn-secondary"
+          disabled={busy || gone || archiving}
+          title={archiving ? 'Purge it once its archive is done, or has failed' : undefined}
+          on:click={purge}>Purge results</button
+        >
         {#if stats.job.job_type === 'leave_generation'}
           <button class="btn-secondary" disabled={busy || gone} on:click={() => rebuildArtifacts()}>Check artifacts</button>
           <button class="btn-destructive" disabled={busy || gone} on:click={() => rebuildArtifacts(true)}>Force rebuild</button>
@@ -515,7 +595,12 @@
             Merge progress now
           </button>
         {/if}
-        <button class="btn-destructive" disabled={busy || gone} on:click={remove}>Delete job</button>
+        <button
+          class="btn-destructive"
+          disabled={busy || gone || archiving}
+          title={archiving ? 'Delete it once its archive is done, or has failed' : undefined}
+          on:click={remove}>Delete job</button
+        >
       </div>
       <p class="text-xs text-muted-foreground">
         The allocation is the job's on/off switch: above 0% it is active, and at 0% it is inactive
@@ -595,7 +680,8 @@
         <button
           class="btn-secondary"
           on:click={startExport}
-          disabled={busy || gone || exportStarted || jobExport?.state === 'running'}
+          disabled={busy || gone || frozen || exportStarted || jobExport?.state === 'running'}
+          title={frozen ? 'An archived job is not exported again: its archive keeps the final export' : undefined}
         >
           {exportView.button}
         </button>
@@ -642,11 +728,78 @@
     </div>
 
 
+    {#if stats.job.job_type === 'opening_rack'}
+      <div class="card space-y-3" data-testid="job-archive">
+        <h2 class="text-lg font-medium">Archive</h2>
+        <p class="text-xs text-muted-foreground">
+          A completed job's analyses moved out of the database into the artifact store: a copy of its
+          final export, kept for good, and a rack search read a block at a time. The rack search, random
+          rack and the download work as before; the job's analyses, rack standings and task requests are
+          deleted, its tasks, contributors and counters kept. Nothing is deleted until the archive is
+          written and checked, and an archived job is never changed again.
+        </p>
+        {#if archive === null}
+          <p class="text-sm text-muted-foreground">{archiveError ? 'Could not load the archive.' : 'Loading…'}</p>
+        {:else}
+          {@const row = archive.archive}
+          {#if row === null || row.state === 'failed'}
+            <div class="flex flex-wrap items-center gap-3">
+              <button
+                class="btn-secondary"
+                disabled={busy || gone || archive.refusal !== null}
+                title={archive.refusal ?? undefined}
+                on:click={startArchive}
+              >
+                {row?.state === 'failed' ? 'Archive again' : 'Archive'}
+              </button>
+              {#if archive.refusal}
+                <span class="text-sm text-muted-foreground">Not now: {archive.refusal}.</span>
+              {:else if archive.estimated_bytes_freed}
+                <span class="text-sm text-muted-foreground"
+                  >Frees about {gigabytes(archive.estimated_bytes_freed)} of analyses.</span
+                >
+              {/if}
+            </div>
+            {#if row?.state === 'failed'}
+              <p class="text-sm text-destructive">
+                The last archive failed, and left the job as it was: {row.error ?? 'unknown error'}
+              </p>
+            {/if}
+          {:else}
+            <p class="text-sm" data-testid="job-archive-state">
+              {#if row.state === 'building'}
+                Building: copying the final export and writing the rack search, then checking both. Nothing
+                is deleted yet…
+              {:else if row.state === 'serving' || row.state === 'freeing'}
+                Searches read the archive. Deleting the job's rows from the database
+                {#if row.freed_through}(through rack <span class="font-mono">{row.freed_through}</span>){/if}…
+              {:else}
+                Archived {row.completed_at ? new Date(row.completed_at).toLocaleString() : ''}.
+              {/if}
+            </p>
+            {#if row.search_racks !== null}
+              <p class="text-sm">
+                {row.search_racks.toLocaleString()} racks in {(row.search_blocks ?? 0).toLocaleString()} blocks ·
+                rack search {megabytes(row.search_bytes)} · download {megabytes(row.results_bytes)}
+                {#if archive.download_url}
+                  · <a href={archive.download_url}>download</a> (link valid for up to an hour)
+                {/if}
+                {#if row.results_sha256}
+                  · <span class="whitespace-nowrap">SHA-256 of the .gz</span>
+                  <code class="break-all text-xs">{row.results_sha256}</code>
+                {/if}
+              </p>
+            {/if}
+          {/if}
+        {/if}
+      </div>
+    {/if}
+
     {#if config?.opening_racks}
       <ConsensusEditor
         {jobId}
         {config}
-        disabled={busy || gone}
+        disabled={busy || gone || frozen}
         on:saved={() => {
           // The settings changed: read them again with the job. In place, so
           // the card -- and the notice it shows -- stays up meanwhile.

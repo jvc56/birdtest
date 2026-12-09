@@ -48,6 +48,7 @@ pub fn router() -> Router<AppState> {
         // done once, for a completed job, into a downloadable artifact.
         .route("/jobs/:id/results/stream", get(super::public::job_results_stream))
         .route("/jobs/:id/export", post(start_export).get(get_export))
+        .route("/jobs/:id/archive", post(start_archive).get(get_archive))
         .route("/jobs/:id/rebuild-artifacts", post(rebuild_artifacts))
         .route("/jobs/:id/merge-progress", post(merge_leave_progress))
         .route("/derived-data", get(list_derived_data))
@@ -3459,6 +3460,9 @@ async fn update_consensus(
         if new == before.consensus() {
             return Ok(Json(unchanged_consensus(&mut conn, job, before).await?));
         }
+        // An archived job's standings are gone with its analyses, and its
+        // archive holds lookups under the settings it was archived with.
+        crate::archive::refuse_if_archived(&mut conn, id, "a consensus change").await?;
     }
     // Read before the hold is taken, for the check under the row lock below.
     let purges = state.dispatch_holds.claims_holds_taken(id);
@@ -3491,6 +3495,8 @@ async fn consensus_body(
     if new == old {
         return Ok(Json(unchanged_consensus(&mut tx, job, before).await?));
     }
+    // Again under the job's row lock, which an archive's start takes too.
+    crate::archive::refuse_if_archived(&mut tx, id, "a consensus change").await?;
 
     let config = sqlx::query_as::<_, OpeningRackConfig>(
         "UPDATE job_opening_rack_config
@@ -3668,7 +3674,7 @@ async fn unchanged_consensus(
 /// `rack_standings` are an opening-rack job's `opening_rack_progress` rows
 /// (left out until the October 2026 audit), `rack_progress` a leave job's
 /// `leave_rack_progress`.
-async fn job_census(conn: &mut sqlx::PgConnection, job_id: Uuid) -> AppResult<String> {
+pub(crate) async fn job_census(conn: &mut sqlx::PgConnection, job_id: Uuid) -> AppResult<String> {
     use sqlx::Row;
     let row = sqlx::query(
         "SELECT
@@ -3685,12 +3691,30 @@ async fn job_census(conn: &mut sqlx::PgConnection, job_id: Uuid) -> AppResult<St
              (SELECT count(*) FROM leave_generation_artifacts WHERE job_id = $1)   AS artifacts",
     )
     .bind(job_id)
-    .fetch_one(conn)
+    .fetch_one(&mut *conn)
     .await?;
+    // An archive, when the job has one: what it holds of the job outside
+    // the database. Nothing for a job never archived, so its census reads as
+    // it always did.
+    let archive = sqlx::query_as::<_, (String, Option<i64>, Option<i64>, Option<i64>)>(
+        "SELECT state, search_racks, search_bytes, results_bytes FROM job_archives WHERE job_id = $1",
+    )
+    .bind(job_id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .map(|(state, racks, search, results)| {
+        format!(
+            " archive={state} archive_racks={} archive_search_bytes={} archive_results_bytes={}",
+            racks.unwrap_or(0),
+            search.unwrap_or(0),
+            results.unwrap_or(0)
+        )
+    })
+    .unwrap_or_default();
 
     Ok(format!(
         "tasks={} claims={} game_results={} leave_records={} positions={} \
-rack_standings={} rack_progress={} staged_results={} artifacts={}",
+rack_standings={} rack_progress={} staged_results={} artifacts={}{archive}",
         row.get::<i64, _>("tasks"),
         row.get::<i64, _>("claims"),
         row.get::<i64, _>("game_results"),
@@ -4019,6 +4043,10 @@ async fn purge_body(
         census,
     )
     .await?;
+    // Refused while an archive of the job is being built or freed (and the
+    // census above rolled back with the rest); an archived or failed one's
+    // rows go with the job's results, and its objects once this commits.
+    let archive_objects = crate::archive::purge(&mut tx, id).await?;
 
     // Before the claims go, and for the same reason the census is taken first:
     // it counts what is about to be destroyed. Given back last, below.
@@ -4143,6 +4171,7 @@ async fn purge_body(
     hold.committed();
     super::worker::push_after_change(&state, id);
     crate::exports::remove_objects(&state, export_objects);
+    crate::exports::remove_objects(&state, archive_objects);
 
     // After the commit, so a failure here is not the purge failing: it
     // committed, and answering 500 invited a second one. Logged instead.
@@ -4195,6 +4224,9 @@ async fn delete_body(
     // The census is what a restore is scoped against if this delete turns out
     // to be a mistake, so it is written before anything is removed.
     let census = job_census(&mut tx, id).await?;
+    // As a purge: refused mid-archive, and an archive's objects removed once
+    // the job's rows are.
+    let archive_objects = crate::archive::purge(&mut tx, id).await?;
     audit::log(
         &mut tx,
         "job.deleted",
@@ -4234,6 +4266,7 @@ async fn delete_body(
     contributions.give_back(&mut tx).await?;
     tx.commit().await?;
     hold.committed();
+    crate::exports::remove_objects(&state, archive_objects);
     // Nothing to push: the job is gone. Its open streams are ended; the pages
     // reconnect, are answered 404, and stop.
     crate::jobstats::forget(id);
@@ -4303,6 +4336,9 @@ async fn start_export(
     refuse_while_purging(&state, id)?;
 
     let job = crate::jobstats::load_job(&state.pool, id).await?;
+    // An archived job's download is its archive's copy, and its rows are
+    // going or gone: an export now would read nothing.
+    crate::archive::refuse_if_archived(&mut *state.pool.acquire().await?, id, "a new export").await?;
     // Logged by `exports::start`, in the transaction that records the export.
     let export_id = crate::exports::start(&state, &job, admin.0.id).await?;
 
@@ -4330,6 +4366,20 @@ async fn get_export(
     .await?
     .ok_or_else(|| AppError::not_found("this job has never been exported"))?;
 
+    // The archive's copy, when this is the export an archive of the job copied
+    // and reads use the archive.
+    let archived_copy = match crate::archive::served(&state.pool, id).await? {
+        Some(served) => sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM job_archives WHERE job_id = $1 AND export_id = $2)",
+        )
+        .bind(id)
+        .bind(export.id)
+        .fetch_one(&state.pool)
+        .await?
+        .then_some(served.results_key),
+        None => None,
+    };
+
     // This export's own objects, snapshot or final: the stream serves only a
     // final one, but the admin page offers whichever it shows, labelled.
     let (download_url, positions_download_url) =
@@ -4343,6 +4393,13 @@ async fn get_export(
                 };
                 (Some(results), positions)
             }
+            // An archived job's export lives on as its archive's copy,
+            // whatever the store has done with the export's own objects.
+            _ if export.state == "ready" && archived_copy.is_some() => {
+                let key = archived_copy.as_deref().expect("checked");
+                let ttl = crate::exports::DOWNLOAD_URL_TTL;
+                (Some(state.artifacts.presigned_get(key, ttl).await?), None)
+            }
             // Built, and past the store's lifecycle: say so, rather than
             // `ready` with nothing to download.
             _ if export.state == "ready" => {
@@ -4353,6 +4410,100 @@ async fn get_export(
         };
 
     Ok(Json(ExportDetail { export, download_url, positions_download_url }))
+}
+
+// ---------------------------------------------------------------------------
+// Archives
+// ---------------------------------------------------------------------------
+
+#[derive(Serialize)]
+struct ArchiveDetail {
+    /// The job's archive, if it has one: building, serving, freeing,
+    /// archived or failed.
+    archive: Option<crate::archive::ArchiveRow>,
+    /// Why the job cannot be archived now, when it cannot: what the page's
+    /// button says it is waiting for. Null when it can.
+    refusal: Option<String>,
+    /// Once reads use the archive: a presigned URL of its copy of the final
+    /// export, as an export's download is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    download_url: Option<String>,
+    /// While the job can be archived: about how many bytes of the database
+    /// its analyses hold, which archiving frees -- the analysis tables' size
+    /// in the share of their records that are the job's. Its standings and
+    /// requests, a few percent more, are not counted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    estimated_bytes_freed: Option<i64>,
+}
+
+/// Archives a completed opening-rack job: copies its final export and writes
+/// its rack search to the object store, then frees its analyses in the
+/// database (`archive`). Returns at once with the archive `building`; the
+/// admin polls `GET`. Refused (`409`) when a precondition does not hold, each
+/// named: not an opening-rack job, not completed, claims in flight, no final
+/// export from the last 29 days, already archived or being archived, or a
+/// purge, delete or consensus change of the job running.
+async fn start_archive(
+    State(state): State<AppState>,
+    admin: AdminUser,
+    Path(id): Path<Uuid>,
+    method: Method,
+    headers: HeaderMap,
+    jar: CookieJar,
+) -> AppResult<(StatusCode, Json<crate::archive::ArchiveRow>)> {
+    csrf::verify(&method, &headers, &jar)?;
+    refuse_while_purging(&state, id)?;
+    let job = crate::jobstats::load_job(&state.pool, id).await?;
+    // Logged by `archive::start`, in the transaction that records it.
+    let row = crate::archive::start(&state, &job, admin.0.id).await?;
+    super::worker::push_after_change(&state, id);
+    Ok((StatusCode::ACCEPTED, Json(row)))
+}
+
+/// The job's archive and how far it has got, or why the job cannot be
+/// archived now.
+async fn get_archive(
+    State(state): State<AppState>,
+    _admin: AdminUser,
+    Path(id): Path<Uuid>,
+) -> AppResult<Json<ArchiveDetail>> {
+    let job = crate::jobstats::load_job(&state.pool, id).await?;
+    let mut conn = state.pool.acquire().await?;
+    let archive = crate::archive::row(&mut conn, id).await?;
+    let refusal = if state.dispatch_holds.claims_held(id) {
+        Some("a purge, delete or consensus change of this job is running".to_string())
+    } else {
+        crate::archive::refusal(&mut conn, &job).await?
+    };
+    // Counted only for a job that can be archived: the count reads the
+    // job's entries in an index, a second or so for the largest job.
+    let estimated_bytes_freed = if refusal.is_none() {
+        let (records, total, bytes): (i64, f64, i64) = sqlx::query_as(
+            "SELECT (SELECT count(*) FROM position_analysis_records WHERE job_id = $1 AND game_index IS NULL),
+                    (SELECT reltuples::float8 FROM pg_class WHERE oid = 'position_analysis_records'::regclass),
+                    (pg_total_relation_size('position_analysis_records')
+                     + pg_total_relation_size('position_analysis_moves')
+                     + pg_total_relation_size('position_analysis_plies')
+                     + pg_total_relation_size('position_analysis_inference'))::bigint",
+        )
+        .bind(id)
+        .fetch_one(&mut *conn)
+        .await?;
+        // `reltuples` is the planner's estimate, and -1 for a table never
+        // analysed: never fewer than the job's own records.
+        let total = total.max(records as f64).max(1.0);
+        Some((bytes as f64 * records as f64 / total) as i64)
+    } else {
+        None
+    };
+    drop(conn);
+    let download_url = match crate::archive::served(&state.pool, id).await? {
+        Some(served) => Some(
+            state.artifacts.presigned_get(&served.results_key, crate::exports::DOWNLOAD_URL_TTL).await?,
+        ),
+        None => None,
+    };
+    Ok(Json(ArchiveDetail { archive, refusal, download_url, estimated_bytes_freed }))
 }
 
 // ---------------------------------------------------------------------------

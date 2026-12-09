@@ -2,6 +2,7 @@
 //! the integration tests in `tests/` build the same router the binary serves
 //! rather than a lookalike.
 
+pub mod archive;
 pub mod artifacts;
 pub mod audit;
 pub mod auth;

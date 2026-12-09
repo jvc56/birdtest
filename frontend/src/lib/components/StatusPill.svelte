@@ -53,6 +53,8 @@
     {:else if icon === 'clock'}
       <circle cx="6" cy="6" r="4.2" fill="none" stroke="currentColor" stroke-width="1.4" />
       <path d="M6 3.6V6l1.7 1.1" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+    {:else if icon === 'box'}
+      <path d="M1.8 2.6h8.4v2.2H1.8zM2.7 4.8v4.6h6.6V4.8M4.8 6.6h2.4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round" />
     {:else if icon === 'x'}
       <path d="M3.3 3.3l5.4 5.4M8.7 3.3L3.3 8.7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
     {:else}

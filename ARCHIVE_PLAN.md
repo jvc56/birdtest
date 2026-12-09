@@ -1,8 +1,23 @@
 # Archiving opening-rack jobs
 
 **Goal:** let an admin archive a completed opening-rack job. Archiving frees the job's analysis data in Postgres and keeps two things working: the results download and the rack search on the job's page. Then move production to a smaller RDS instance.
-**Status:** plan only; nothing is built.
+**Status:** built (phases 1–8) on the `archive-plan` branch, 2026-12-09, with decisions 1, 2 and 4 as recommended. Rollout steps 2 onwards remain. RUNBOOK.md, "Archiving a job", is the operator's procedure. See "As built" for where the code departs from the design below.
 **Evidence date:** 2026-12-08, from production (`scripts/prod-sql.sh`, read-only catalog and count queries) and the code at `414c12b`.
+
+## As built
+
+Where the implementation differs from the design below, and why:
+
+- **Keys carry an attempt.** Objects live at `archives/<job>/<attempt>/{results,search}.ndjson.gz`, and `job_archives` has an `attempt` UUID. Every write the background task makes is guarded on it. Without it, a build that outlived its row (failed by a restart, then started again) could switch the new attempt or delete its objects.
+- **The task role could not delete objects.** The plan assumed it could. `infra/ecs.tf` now grants `s3:DeleteObject` on `exports/*` and `archives/*` only. A failed attempt, a purge and a delete remove their objects with it.
+- **The read switch is its own query** (`archive::served`), on the rack search, random rack, feed and stream paths only. It is not a `LEFT JOIN` in `load_job`, which every job read would pay for.
+- **Random rack reads up to 4 random blocks** (one per rack asked for, at most 4), so a page of samples isn't all neighbours. Each block is one ranged GET, and the 32-block cache serves repeats.
+- **Requests are freed by task seed,** in batches of 2,000 tasks, with the cursor held in memory. A resumed free rescans from the start, which costs one index probe per already-empty batch. `freed_through` is the cursor of the records and standings, the part that takes hours.
+- **Verify samples 2,000 random racks plus up to 2,000 with several analyses,** from reservoirs filled during the build, rather than 2,000 in all.
+- **The admin detail estimates the space freed** (`estimated_bytes_freed`: the `position_analysis_*` tables' size times the job's share of their records), and the confirm dialog shows it.
+- **Undo is `restore-job.sh` with `UNARCHIVE=1`.** It refuses unless production has the job `archived` and the scratch copy is from before freeing. It loads the rows, then removes the archive rows in one transaction. Without the flag, the script refuses an archived job.
+- **`scripts/ops-sql/vacuum-archived.sql`** is rollout step 6.
+- **No e2e test.** The flow is covered by `backend/tests/archive.rs` (I-ARCHIVE-1 to 6) and `artifacts.rs` (I-ART-6) against real Postgres and MinIO. The frontend's new pieces are checked by `svelte-check` and a unit test of the status chip.
 
 ## The numbers
 

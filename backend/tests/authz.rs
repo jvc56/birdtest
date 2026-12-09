@@ -225,6 +225,8 @@ const ROUTES: &[(&str, &str, Access, &str)] = &[
     ("GET", "/api/admin/jobs/:id/results/stream", Admin, ""),
     ("POST", "/api/admin/jobs/:id/export", Admin, ""),
     ("GET", "/api/admin/jobs/:id/export", Admin, ""),
+    ("POST", "/api/admin/jobs/:id/archive", Admin, ""),
+    ("GET", "/api/admin/jobs/:id/archive", Admin, ""),
     ("POST", "/api/admin/jobs/:id/rebuild-artifacts", Admin, ""),
     ("POST", "/api/admin/jobs/:id/merge-progress", Admin, ""),
     ("GET", "/api/admin/derived-data", Admin, ""),
@@ -463,8 +465,8 @@ async fn every_cookie_backed_write_requires_the_csrf_pair() {
         }
         checked += 1;
     }
-    // 26 admin writes, 3 account writes, logout and sign-out-everywhere.
-    assert_eq!(checked, 31);
+    // 27 admin writes, 3 account writes, logout and sign-out-everywhere.
+    assert_eq!(checked, 32);
 
     // Nothing was done under any of them: the admin is still signed in, and
     // the audit log is empty.

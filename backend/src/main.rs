@@ -125,6 +125,13 @@ async fn main() -> Result<()> {
         Ok(n) => tracing::warn!(count = n, "failed job exports left running by a restart"),
         Err(err) => tracing::error!(error = %err.message, "could not reap orphaned exports"),
     }
+    // An archive left building likewise; one left serving or freeing is
+    // picked up where it stopped, here and by the sweep below.
+    match birdtest::archive::fail_orphaned(&state).await {
+        Ok(0) => {}
+        Ok(n) => tracing::warn!(count = n, "failed job archives left building by a restart"),
+        Err(err) => tracing::error!(error = %err.message, "could not reap orphaned archives"),
+    }
 
     // Likewise a leave-generation transition: it runs on a spawned task, so one
     // left open belongs to a process that is gone, and the next claim should
@@ -232,6 +239,25 @@ async fn main() -> Result<()> {
                     Err(err) => {
                         tracing::error!(error = %err.message, "merging staged leave results failed")
                     }
+                }
+            }
+        });
+    }
+
+    // An archive's free runs on a task of its own, batch by batch; one that
+    // stopped -- a restart, an error part way -- is resumed from its cursor.
+    // The first tick is at once: startup's pass.
+    {
+        let state = state.clone();
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(birdtest::archive::RESUME_SWEEP_INTERVAL);
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                ticker.tick().await;
+                match birdtest::archive::resume(&state).await {
+                    Ok(0) => {}
+                    Ok(n) => tracing::info!(count = n, "resumed freeing archived jobs' rows"),
+                    Err(err) => tracing::error!(error = %err.message, "resuming archives failed"),
                 }
             }
         });

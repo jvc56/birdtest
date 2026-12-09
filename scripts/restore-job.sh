@@ -20,6 +20,12 @@
 #                 170,000 progress rows, or a few hundred staged results
 #   FREE_DUMP_DIR removed first, since its contents are in the scratch database
 #                 now and would share the disk (default /tmp/dump; empty: none)
+#   UNARCHIVE=1   undo an archive (RUNBOOK, "Archiving a job"): put back the
+#                 rows an archived opening-rack job's archive freed, from a
+#                 copy taken before it began freeing them, then remove the
+#                 job's archive rows so its reads use the database again. The
+#                 job stays completed with its counters, which the archive
+#                 kept; nothing needs repairing after
 #
 # It refuses to start when the scratch copy and production are one database,
 # when production has the job active (RUNBOOK §2.0 stops it) or completed (it
@@ -32,7 +38,16 @@
 # went on running, or only the generation-0 artifact a leave job's purge writes
 # back. (That row is written in the purge's own transaction, so its presence is
 # exact; a comparison of timestamps was not.) Each would otherwise "restore"
-# the wrong rows, say so, and be followed by the counter repair.
+# the wrong rows, say so, and be followed by the counter repair. It refuses a
+# job production has archived, whose rows come back only with UNARCHIVE=1.
+#
+# With UNARCHIVE=1 those checks are for an archive instead: production must
+# have the job archived -- done, not still freeing, whose next batch would
+# delete what this loads -- and the scratch copy must be from before its
+# archive began freeing it (no archive there, or one building, serving or
+# failed). The rows load as any job's do; the archive's rows go last, in one
+# transaction, so a run stopped part way leaves the archive serving and is
+# resumed by running it again. Its objects stay under `archives/<job>/`.
 #
 # A deleted job is restored whole: before its rows, whichever of the input-data
 # rows, player configs, jobs row (made inactive) and config row it needs are
@@ -71,6 +86,8 @@ if [[ -z "${SCRATCH_URL:-}" && -f /tmp/restore.env ]]; then
 fi
 [[ -n "${SCRATCH_URL:-}" ]] || { echo "SCRATCH_URL is not set, and /tmp/restore.env does not set it (§2.1)" >&2; exit 2; }
 [[ -n "${DATABASE_URL:-}" ]] || { echo "DATABASE_URL is not set" >&2; exit 2; }
+unarchive=${UNARCHIVE:-}
+[[ -z "$unarchive" || "$unarchive" == 1 ]] || { echo "UNARCHIVE is 1 or unset" >&2; exit 2; }
 
 log=${PG_RESTORE_LOG:-/tmp/pg_restore.log}
 [[ -f "$log" ]] && [[ "$(tail -n 1 "$log")" == "pg_restore exit 0" ]] \
@@ -91,23 +108,36 @@ there=$(sql "$SCRATCH_URL" "$fingerprint") || { echo "stopped: cannot reach SCRA
 [[ "$here" != "$there" ]] || { echo "stopped: SCRATCH_URL is production itself" >&2; exit 1; }
 status=$(sql "$DATABASE_URL" "SELECT status FROM jobs WHERE id = '$job'") \
   || { echo "stopped: cannot read the job in production" >&2; exit 1; }
-[[ "$status" != active ]] || { echo "stopped: the job is active in production; set it to 0% on the admin allocation page and clear it first (RUNBOOK §2.0)" >&2; exit 1; }
-# A purge leaves a completed job inactive, so one completed now has completed
-# again since, on the results §2.0 deletes: its status and verdict are theirs.
-[[ "$status" != completed ]] || { echo "stopped: the job is completed in production. If §2.3 has put it back -- it was completed before the mistake -- the restore is done: do not run §2.0 again. Otherwise it completed again since the mistake, on the results §2.0 deletes: RUNBOOK §2.0 returns it to inactive with its verdict cleared" >&2; exit 1; }
-exports=$(sql "$DATABASE_URL" "SELECT count(*) FROM job_exports WHERE job_id = '$job'") \
-  || { echo "stopped: cannot read the job's exports in production" >&2; exit 1; }
-(( exports == 0 )) || { echo "stopped: production holds an export of the job made since the mistake, which would be served as the restored job's corpus; RUNBOOK §2.0 deletes it" >&2; exit 1; }
-mistake=$(sql "$DATABASE_URL" "SELECT max(id) FROM audit_log
-                                WHERE action IN ('job.purged', 'job.deleted') AND target_id = '$job'") \
-  || { echo "stopped: cannot read production's audit log" >&2; exit 1; }
-if [[ -n "$mistake" ]]; then
-  after=$(sql "$SCRATCH_URL" "SELECT count(*) FROM audit_log WHERE id = $mistake
-                               AND action IN ('job.purged', 'job.deleted') AND target_id = '$job'") \
-    || { echo "stopped: cannot read the scratch copy's audit log" >&2; exit 1; }
-  (( after == 0 )) || { echo "stopped: the scratch copy already holds job $job's purge or delete (audit row $mistake): it was taken after the mistake; use an earlier dump or point in time" >&2; exit 1; }
+archive=$(sql "$DATABASE_URL" "SELECT coalesce((SELECT state FROM job_archives WHERE job_id = '$job'), 'none')") \
+  || { echo "stopped: cannot read the job's archive in production" >&2; exit 1; }
+if [[ "$unarchive" == 1 ]]; then
+  [[ "$archive" == archived ]] || { echo "stopped: UNARCHIVE=1 is for an archived job, and job $job's archive in production is '$archive' (one still freeing is waited for: its next batch would delete what this loads)" >&2; exit 1; }
+  then_=$(sql "$SCRATCH_URL" "SELECT coalesce((SELECT state FROM job_archives WHERE job_id = '$job'), 'none')") \
+    || { echo "stopped: cannot read the job's archive in the scratch copy" >&2; exit 1; }
+  case "$then_" in
+    none|building|serving|failed) ;;
+    *) echo "stopped: the scratch copy was taken after the archive began freeing job $job's rows (its archive is '$then_' there); use a dump from before" >&2; exit 1 ;;
+  esac
 else
-  echo "warning: production's audit log records no purge or delete of job $job" >&2
+  [[ "$archive" == none || "$archive" == failed ]] || { echo "stopped: job $job is archived in production (its archive is '$archive'); restore its rows with UNARCHIVE=1 once it is archived (RUNBOOK, \"Archiving a job\")" >&2; exit 1; }
+  [[ "$status" != active ]] || { echo "stopped: the job is active in production; set it to 0% on the admin allocation page and clear it first (RUNBOOK §2.0)" >&2; exit 1; }
+  # A purge leaves a completed job inactive, so one completed now has completed
+  # again since, on the results §2.0 deletes: its status and verdict are theirs.
+  [[ "$status" != completed ]] || { echo "stopped: the job is completed in production. If §2.3 has put it back -- it was completed before the mistake -- the restore is done: do not run §2.0 again. Otherwise it completed again since the mistake, on the results §2.0 deletes: RUNBOOK §2.0 returns it to inactive with its verdict cleared" >&2; exit 1; }
+  exports=$(sql "$DATABASE_URL" "SELECT count(*) FROM job_exports WHERE job_id = '$job'") \
+    || { echo "stopped: cannot read the job's exports in production" >&2; exit 1; }
+  (( exports == 0 )) || { echo "stopped: production holds an export of the job made since the mistake, which would be served as the restored job's corpus; RUNBOOK §2.0 deletes it" >&2; exit 1; }
+  mistake=$(sql "$DATABASE_URL" "SELECT max(id) FROM audit_log
+                                  WHERE action IN ('job.purged', 'job.deleted') AND target_id = '$job'") \
+    || { echo "stopped: cannot read production's audit log" >&2; exit 1; }
+  if [[ -n "$mistake" ]]; then
+    after=$(sql "$SCRATCH_URL" "SELECT count(*) FROM audit_log WHERE id = $mistake
+                                 AND action IN ('job.purged', 'job.deleted') AND target_id = '$job'") \
+      || { echo "stopped: cannot read the scratch copy's audit log" >&2; exit 1; }
+    (( after == 0 )) || { echo "stopped: the scratch copy already holds job $job's purge or delete (audit row $mistake): it was taken after the mistake; use an earlier dump or point in time" >&2; exit 1; }
+  else
+    echo "warning: production's audit log records no purge or delete of job $job" >&2
+  fi
 fi
 
 # One run at a time: a second would empty the first's work directory under it.
@@ -309,4 +339,18 @@ UPDATE rating_runs r SET evidence_games = NULL
  WHERE r.id = newest.id AND r.evidence_games IS NOT NULL;
 COMMIT;
 SQL
+if [[ "$unarchive" == 1 ]]; then
+  # Last, and at once: from this commit the job's reads use its rows again.
+  psql "$DATABASE_URL" -X -q -v ON_ERROR_STOP=1 > /dev/null <<SQL || { echo "the rows are restored, but the job's archive rows could not be removed: its reads still use the archive; run this again" >&2; exit 1; }
+BEGIN;
+SELECT 1 FROM job_archives WHERE job_id = '$job' FOR UPDATE;
+DELETE FROM job_archive_blocks WHERE job_id = '$job';
+DELETE FROM job_archives WHERE job_id = '$job' AND state = 'archived';
+INSERT INTO audit_log (action, target_type, target_id, job_id, reason)
+VALUES ('job.unarchived', 'job', '$job', '$job', 'restore-job.sh UNARCHIVE=1');
+COMMIT;
+SQL
+  echo "restored and unarchived: the job reads its rows again, and its counters, which the archive kept, need no repair. Its archive's objects stay under archives/$job/ in the artifact bucket."
+  exit 0
+fi
 echo "restored; now repair the counters (RUNBOOK §2.3, §2.3b)"

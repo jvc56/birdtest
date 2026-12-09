@@ -218,6 +218,132 @@ impl ArtifactStore {
         Ok(self.get_bytes(key).await?.to_vec())
     }
 
+    /// `length` bytes of the object from `offset`: one block of an archived
+    /// job's search file (`archive`), which is gigabytes whole and read a
+    /// block at a time. A missing key is a 404; any other failure a `503`,
+    /// as [`Self::get_bytes`]'s. Fewer bytes than asked for is an error: the
+    /// block index said they were there.
+    pub async fn get_range(&self, key: &str, offset: u64, length: u64) -> AppResult<axum::body::Bytes> {
+        use aws_sdk_s3::operation::get_object::GetObjectError;
+        if length == 0 {
+            return Ok(axum::body::Bytes::new());
+        }
+        let object = self
+            .client
+            .get_object()
+            .bucket(&self.cfg.s3_bucket)
+            .key(key)
+            .range(format!("bytes={offset}-{}", offset + length - 1))
+            .send()
+            .await
+            .map_err(|e| {
+                if let Some(GetObjectError::NoSuchKey(_)) = e.as_service_error() {
+                    return AppError::not_found(format!("no artifact at {key}"));
+                }
+                unavailable(format!("S3 get {key} {offset}+{length} failed: {}", cause(&e.into_service_error())))
+            })?;
+        let bytes = object
+            .body
+            .collect()
+            .await
+            .map_err(|e| unavailable(format!("S3 read {key} {offset}+{length} failed: {}", cause(&e))))?
+            .into_bytes();
+        if bytes.len() as u64 != length {
+            return Err(AppError::internal(format!(
+                "S3 get {key} {offset}+{length} returned {} bytes",
+                bytes.len()
+            )));
+        }
+        Ok(bytes)
+    }
+
+    /// The object's size, or `None` when there is no object at `key`.
+    pub async fn size(&self, key: &str) -> AppResult<Option<u64>> {
+        match self.client.head_object().bucket(&self.cfg.s3_bucket).key(key).send().await {
+            Ok(head) => Ok(Some(head.content_length().unwrap_or(0).max(0) as u64)),
+            Err(e) => match e.as_service_error() {
+                Some(aws_sdk_s3::operation::head_object::HeadObjectError::NotFound(_)) => Ok(None),
+                _ => Err(AppError::internal(format!("S3 head {key} failed: {}", sdk(&e)))),
+            },
+        }
+    }
+
+    /// The object's size and SHA-256, read through once and never held whole:
+    /// what an archive checks its copy of a multi-gigabyte export against.
+    pub async fn digest(&self, key: &str) -> AppResult<(u64, String)> {
+        use sha2::Digest;
+        let object = self
+            .client
+            .get_object()
+            .bucket(&self.cfg.s3_bucket)
+            .key(key)
+            .send()
+            .await
+            .map_err(|e| AppError::internal(format!("S3 get {key} failed: {}", sdk(&e))))?;
+        let mut body = object.body;
+        let mut hasher = sha2::Sha256::new();
+        let mut bytes = 0u64;
+        while let Some(chunk) = body
+            .try_next()
+            .await
+            .map_err(|e| AppError::internal(format!("S3 read {key} failed: {}", chain(&e))))?
+        {
+            bytes += chunk.len() as u64;
+            hasher.update(&chunk);
+        }
+        Ok((bytes, hex::encode(hasher.finalize())))
+    }
+
+    /// Copy `src` to `dst` within the bucket, without the bytes passing
+    /// through this process. `size` is the source's: one `CopyObject` takes
+    /// at most [`MAX_SINGLE_COPY`] (S3's 5 GiB), and a larger object is
+    /// copied in parts of [`COPY_PART_SIZE`] (`UploadPartCopy`).
+    pub async fn copy(&self, src: &str, dst: &str, size: u64) -> AppResult<()> {
+        self.copy_in_parts_above(src, dst, size, MAX_SINGLE_COPY, COPY_PART_SIZE).await
+    }
+
+    /// [`Self::copy`] with its thresholds given, so a test can take the
+    /// multipart path with an object of megabytes rather than gigabytes.
+    pub async fn copy_in_parts_above(
+        &self,
+        src: &str,
+        dst: &str,
+        size: u64,
+        max_single: u64,
+        part_size: u64,
+    ) -> AppResult<()> {
+        let source = format!("{}/{src}", self.cfg.s3_bucket);
+        if size <= max_single {
+            self.client
+                .copy_object()
+                .bucket(&self.cfg.s3_bucket)
+                .key(dst)
+                .copy_source(&source)
+                .send()
+                .await
+                .map_err(|e| AppError::internal(format!("S3 copy {src} to {dst} failed: {}", sdk(&e))))?;
+            return Ok(());
+        }
+        let mut upload = self.start_multipart(dst).await?;
+        let copied = async {
+            let mut offset = 0u64;
+            while offset < size {
+                let end = (offset + part_size).min(size) - 1;
+                upload.upload_part_copy(&source, offset, end).await?;
+                offset = end + 1;
+            }
+            Ok::<(), AppError>(())
+        }
+        .await;
+        match copied {
+            Ok(()) => upload.finish().await.map(|_| ()),
+            Err(err) => {
+                upload.abort().await;
+                Err(err)
+            }
+        }
+    }
+
     /// [`Self::get`] for the derived-file builder, whose errors are stored for
     /// an admin to read at `/admin/derived-data` and never sent to a client:
     /// with the SDK's whole cause, where a response carries only the first
@@ -308,6 +434,34 @@ impl MultipartUpload {
         Ok(())
     }
 
+    /// The next part, copied from bytes `first..=last` of `source`
+    /// (`bucket/key`) by the store itself: [`ArtifactStore::copy`]'s path for
+    /// an object too large for one `CopyObject`.
+    async fn upload_part_copy(&mut self, source: &str, first: u64, last: u64) -> AppResult<()> {
+        let part_number = self.parts.len() as i32 + 1;
+        let copied = self
+            .client
+            .upload_part_copy()
+            .bucket(&self.bucket)
+            .key(&self.key)
+            .upload_id(&self.upload_id)
+            .part_number(part_number)
+            .copy_source(source)
+            .copy_source_range(format!("bytes={first}-{last}"))
+            .send()
+            .await
+            .map_err(|e| {
+                AppError::internal(format!("S3 copy part {part_number} of {} failed: {}", self.key, sdk(&e)))
+            })?;
+        self.parts.push(
+            aws_sdk_s3::types::CompletedPart::builder()
+                .part_number(part_number)
+                .set_e_tag(copied.copy_part_result().and_then(|r| r.e_tag()).map(str::to_owned))
+                .build(),
+        );
+        Ok(())
+    }
+
     /// Complete the upload; one that fails to complete is aborted, so its
     /// parts are not left for the lifecycle rule.
     pub async fn finish(mut self) -> AppResult<String> {
@@ -350,6 +504,13 @@ impl MultipartUpload {
         }
     }
 }
+
+/// The largest object one `CopyObject` copies: S3's 5 GiB.
+pub const MAX_SINGLE_COPY: u64 = 5 * 1024 * 1024 * 1024;
+
+/// The part an object larger than that is copied in. S3 takes at most 10,000
+/// parts, so 512 MiB copies up to five terabytes.
+pub const COPY_PART_SIZE: u64 = 512 * 1024 * 1024;
 
 /// An object-store failure worth retrying: 503, asked back in thirty seconds.
 fn unavailable(message: String) -> AppError {

@@ -1891,6 +1891,105 @@ so the copy is named apart with `name_suffix`, and kept in state of its own.
 
 ---
 
+## Archiving a job
+
+An archive moves a completed opening-rack job's analyses out of the database
+and keeps what the site reads them for: the results download (a copy of the
+job's final export) and the rack search and "random rack" on the job's page,
+which then read a file in the bucket under `archives/<job>/<attempt>/`. Then it
+deletes the job's `position_analysis_*`, `opening_rack_progress` and
+`opening_rack_requests` rows. The job row, its counters, configuration, tasks,
+claims and export rows stay. ARCHIVE_PLAN.md has the design and the numbers.
+
+**Before you start.** The job must be an opening-rack job, completed, with
+something analysed, no claim still in flight, and a *final* export from the
+last 29 days (`EXPORT_LIFETIME_DAYS`): the archive copies it as the download
+rather than reading the job a second time. If the export is older, export
+again first. The admin page's **Archive** card says which condition fails.
+Note the newest nightly dump's stamp (`s3://$BUCKET/pg/`): it is the undo
+below, and it must be from before the archive starts freeing.
+
+**Start it** from the job's admin page, **Archive**. The card shows the state
+as it moves:
+
+| State | What is happening | Reads use |
+|---|---|---|
+| `building` | Copying the export, writing the search file, checking it against the live lookup | the database |
+| `serving` | Verified; nothing deleted yet | the archive |
+| `freeing` | Deleting the job's rows in batches of 500 racks, each its own transaction | the archive |
+| `archived` | Done | the archive |
+| `failed` | Building or verifying failed; its objects are removed and the job is as it was | the database |
+
+Building reads the whole job once, like an export build, and takes one of the
+export build slots. Freeing a job the size of `fa99891d` runs for hours:
+watch `EBSByteBalance%`, ReadLatency and FreeableMemory. It pauses
+`ARCHIVE_FREE_PAUSE_MS` (default 200) between batches; set it higher in the
+task definition's environment to go gentler. From the shell:
+
+```bash
+scripts/prod-sql.sh "SELECT job_id, state, search_racks, search_blocks, freed_through, error, requested_at, serving_at, completed_at FROM job_archives ORDER BY requested_at DESC"
+```
+
+A `failed` archive says why in `error`. Fix the cause and press **Archive**
+again. A restart during `freeing` loses nothing: the backend resumes from
+`freed_through` at startup and every 10 minutes. A restart during `building`
+fails that attempt at startup; start it again. The audit log has
+`job.archive.started`, `job.archive.serving`, `job.archived` (with the census
+of what was freed) or `job.archive.failed`.
+
+An archived job is frozen: no consensus edit, export, activation or second
+archive. A purge or delete of it is allowed and also removes the archive's
+rows and objects. While an archive is building or freeing, purge and delete
+are refused.
+
+**Give the disk back.** Deleting rows does not shrink the tables' files, and
+the nightly dump still reads every empty page. Once the state is `archived`,
+in a quiet moment with no opening-rack job active (each table is locked while
+it is rewritten):
+
+```bash
+scripts/prod-psql.sh scripts/ops-sql/vacuum-archived.sql
+```
+
+It runs `VACUUM FULL` on the six tables (through `prod-psql.sh`, since VACUUM
+cannot run inside `prod-sql.sh`'s transaction), printing the database's size
+before and after. A table some long query holds fails the run after 30
+seconds rather than queueing the site behind it; run it again.
+
+**A smaller instance.** With the space back, the instance can shrink: set
+`db_instance_class` in `infra/prod.tfvars` and apply with
+`-var db_apply_immediately=true`. Expect several minutes of downtime. The
+allocated storage stays where it grew to; RDS cannot shrink a volume.
+
+**Undo.** There is no unarchive on the site. The rows come back from a dump
+taken before the archive began freeing, through §2's restore with
+`UNARCHIVE=1`: §2.1 (the scratch copy from that dump), then, in the same ops
+shell,
+
+```bash
+UNARCHIVE=1 COPYBACK_DUMP_ONLY=1 bash /tmp/restore-job.sh 00000000-0000-0000-0000-000000000000
+# compare the sizes with FreeStorageSpace, then:
+UNARCHIVE=1 setsid nohup bash /tmp/restore-job.sh 00000000-0000-0000-0000-000000000000 \
+  > /tmp/restore-job.log 2>&1 &
+tail -f /tmp/restore-job.log   # ends "restored and unarchived", or "stopped: …"
+```
+
+Skip §2.0 and §2.3–2.5: the job stays completed with its counters, which the
+archive never touched. The script refuses unless production has the job
+`archived` (not still freeing) and the scratch copy is from before freeing
+began. It loads the rows, then removes the archive's rows in one transaction,
+so a run stopped part way leaves the job served from the archive and is
+finished by running it again. The objects under `archives/<job>/` stay; remove
+them by hand if wanted. Without `UNARCHIVE=1` the script refuses an archived
+job.
+
+**Rolling back.** A release from before archiving does not know about
+`job_archives`: to it an archived job is a completed job with no analyses, so
+its search is empty and it can be reactivated. Once any job is archived, do
+not roll back past the release that added archiving; fix forward.
+
+---
+
 ## Rolling back a deploy
 
 A release that misbehaves goes back to the previous release's images. The
@@ -1996,6 +2095,9 @@ deployment, which has nothing to go back to: those keep retrying until fixed.
 
    A waiter gives up after ten minutes, and the health check's grace is as
    long (migrations run inside it): run it again before concluding anything.
+
+Once any job is archived, do not roll back past the release that added
+archiving ("Archiving a job").
 
 If the release's migration was not additive (it dropped or renamed something
 the previous image reads), the previous image will fail on it: fix forward

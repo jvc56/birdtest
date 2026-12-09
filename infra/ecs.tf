@@ -376,13 +376,19 @@ data "aws_iam_policy_document" "task" {
     resources = ["${aws_s3_bucket.artifacts.arn}/*"]
   }
   # Purging a job deletes its exports' objects, which hold the results the
-  # purge has just removed. Exports only: every other object here -- input
-  # data, derived files, leave-generation KLVs -- the web process never
-  # deletes, and a compromised one should not be able to either. (The derived
-  # builder's own role may delete a damaged `inputs/` object; derived.tf.)
+  # purge has just removed, and its archive's (`archives/`), as does a failed
+  # archive its own half-written ones. Those two only: every other object
+  # here -- input data, derived files, leave-generation KLVs -- the web
+  # process never deletes, and a compromised one should not be able to
+  # either. (The derived builder's own role may delete a damaged `inputs/`
+  # object; derived.tf.) The bucket is versioned, so a deleted archive object
+  # stays recoverable for 90 days as a noncurrent version.
   statement {
-    actions   = ["s3:DeleteObject"]
-    resources = ["${aws_s3_bucket.artifacts.arn}/exports/*"]
+    actions = ["s3:DeleteObject"]
+    resources = [
+      "${aws_s3_bucket.artifacts.arn}/exports/*",
+      "${aws_s3_bucket.artifacts.arn}/archives/*",
+    ]
   }
   statement {
     actions   = ["ses:SendEmail"]

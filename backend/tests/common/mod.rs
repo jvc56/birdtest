@@ -25,12 +25,13 @@ use uuid::Uuid;
 /// itself is built by `db::migrate`, which applies them properly; this is what
 /// makes an edit to any of them produce a fresh template rather than a stale
 /// one.
-const MIGRATIONS: [&str; 5] = [
+const MIGRATIONS: [&str; 6] = [
     include_str!("../../migrations/0001_initial.sql"),
     include_str!("../../migrations/0002_best_attempt_tables.sql"),
     include_str!("../../migrations/0003_opening_rack_narrowing.sql"),
     include_str!("../../migrations/0005_rollout_search.sql"),
     include_str!("../../migrations/0006_opening_book.sql"),
+    include_str!("../../migrations/0007_job_archives.sql"),
 ];
 const TESTDIST: &[u8] = include_bytes!("../../src/jobs/testdata/testdist.csv");
 
@@ -232,6 +233,8 @@ impl TestDb {
             github_raw_url: "http://127.0.0.1:9".into(),
             trusted_proxy_hops: 0,
             mail_max_per_second: 1,
+            // An archive frees its rows without pausing between batches.
+            archive_free_pause: Duration::ZERO,
         }
     }
 

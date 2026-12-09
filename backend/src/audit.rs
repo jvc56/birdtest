@@ -83,6 +83,29 @@ pub async fn log_server_completion(
     Ok(())
 }
 
+/// A step the server took on a job by itself, with what it did in `reason`:
+/// an archive's switch to serving, its finish, or its failure (`archive`),
+/// which run on a background task long after the admin who started it. No
+/// actor: the server.
+pub async fn log_server_detail(
+    conn: &mut PgConnection,
+    action: &str,
+    job_id: Uuid,
+    reason: &str,
+) -> AppResult<()> {
+    sqlx::query(
+        "INSERT INTO audit_log (action, target_type, target_id, job_id, reason)
+         VALUES ($1, 'job', $2, $3, $4)",
+    )
+    .bind(action)
+    .bind(job_id.to_string())
+    .bind(job_id)
+    .bind(reason)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 /// A job the server switched off itself: its tasks kept hitting the time limit
 /// (`routes::worker::record_time_limit`). `job.set_aside`, from active to
 /// inactive, with the allocation it moved from and why in `reason`. No actor:

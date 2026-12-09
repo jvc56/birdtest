@@ -29,7 +29,11 @@
 #     again changes nothing;
 #   - it holds the job's merge lock while it loads;
 #   - position analyses come back through their parents' ids, and the
-#     BIGSERIAL sequences are moved forward past the restored ids.
+#     BIGSERIAL sequences are moved forward past the restored ids;
+#   - an archived opening-rack job is refused without UNARCHIVE=1, and with
+#     it from a copy taken after its archive freed it, and with it from an
+#     earlier copy comes back row for row -- analyses, standings, requests --
+#     still completed, its archive rows gone.
 set -Eeuo pipefail
 
 EXEC="${PG_EXEC:-docker compose exec -T postgres}"
@@ -179,6 +183,35 @@ SELECT '00000000-0000-0000-0000-00000000000d', s, 'completed', 1 FROM generate_s
 INSERT INTO task_claims (task_id, job_id, claim_token, state, claimed_by_user_id, completed_at)
 SELECT t.id, t.job_id, gen_random_uuid(), 'completed', (SELECT id FROM users), now()
 FROM tasks t WHERE t.job_id = '00000000-0000-0000-0000-00000000000d';
+-- A completed opening-rack job, which production will archive: thirty tasks
+-- of one rack each, the rack's analysis, its standing and its request.
+INSERT INTO jobs (id, job_type, status, allocation, variant,
+                  letterdist_id, layout_id, created_by, bingo_bonus, sim_cutoff, racks_analyzed)
+SELECT '00000000-0000-0000-0000-00000000000e', 'opening_rack', 'completed', 0, 'classic',
+       (SELECT id FROM input_data WHERE role = 'letterdist'), (SELECT id FROM input_data WHERE role = 'layout'),
+       (SELECT id FROM users), 50, 0.1, 30;
+INSERT INTO tasks (job_id, seed, state, accepted_count)
+SELECT '00000000-0000-0000-0000-00000000000e', s, 'completed', 1 FROM generate_series(0, 29) s;
+INSERT INTO task_claims (task_id, job_id, claim_token, state, claimed_by_user_id, completed_at)
+SELECT t.id, t.job_id, gen_random_uuid(), 'completed', (SELECT id FROM users), now()
+FROM tasks t WHERE t.job_id = '00000000-0000-0000-0000-00000000000e';
+INSERT INTO opening_rack_requests (task_id, variant, letter_distribution, board_layout, rack_start,
+                                   rack_count, player_config_id)
+SELECT t.id, 'classic', 'check', 'check', t.seed, 1, '00000000-0000-0000-0000-0000000000f2'
+FROM tasks t WHERE t.job_id = '00000000-0000-0000-0000-00000000000e';
+INSERT INTO position_analysis_records (task_claim_id, task_id, job_id, rack, num_moves, analysis)
+SELECT c.id, c.task_id, c.job_id, 'E' || lpad(t.seed::text, 6, '0'), 2, 'sim'
+FROM task_claims c JOIN tasks t ON t.id = c.task_id WHERE c.job_id = '00000000-0000-0000-0000-00000000000e';
+INSERT INTO position_analysis_moves (record_id, rank, move, score, equity)
+SELECT r.id, k, '8H ZAX', 50 - k, 30.5 - k FROM position_analysis_records r, generate_series(1, 2) k
+WHERE r.job_id = '00000000-0000-0000-0000-00000000000e';
+INSERT INTO position_analysis_plies (move_id, ply, bingo_percentage, average_score)
+SELECT m.id, p, 9.5, 28.75 FROM position_analysis_moves m
+JOIN position_analysis_records r ON r.id = m.record_id, generate_series(0, 1) p
+WHERE r.job_id = '00000000-0000-0000-0000-00000000000e';
+INSERT INTO opening_rack_progress (job_id, rack, results, top_move, top_count, settled, without_consensus)
+SELECT job_id, rack, 1, '8H ZAX', 1, true, false FROM position_analysis_records
+WHERE job_id = '00000000-0000-0000-0000-00000000000e';
 COMMIT;
 SQL
 
@@ -186,11 +219,21 @@ GAMES=00000000-0000-0000-0000-00000000000a
 LEAVE=00000000-0000-0000-0000-00000000000b
 OTHER=00000000-0000-0000-0000-00000000000c
 DELETED=00000000-0000-0000-0000-00000000000d
+ARCHIVED=00000000-0000-0000-0000-00000000000e
+# An archived job's standings and requests, which `digest` does not cover.
+standings() {
+  val "$1" "SELECT (SELECT count(*) || '/' || md5(string_agg(p::text, '|' ORDER BY p::text))
+                    FROM opening_rack_progress p WHERE job_id = '$ARCHIVED')
+                || ' ' ||
+                (SELECT count(*) || '/' || md5(string_agg(q::text, '|' ORDER BY q::text))
+                    FROM opening_rack_requests q JOIN tasks t ON t.id = q.task_id WHERE t.job_id = '$ARCHIVED')"
+}
 psql_ -d postgres -c "CREATE DATABASE $SCRATCH TEMPLATE $PROD" >/dev/null
 want_games=$(digest "$SCRATCH" "$GAMES")
 want_leave=$(digest "$SCRATCH" "$LEAVE")
 want_other=$(digest "$PROD" "$OTHER")
 want_deleted=$(digest "$SCRATCH" "$DELETED")
+want_archived="$(digest "$SCRATCH" "$ARCHIVED") $(standings "$SCRATCH")"
 want_deleted_job=$(val "$SCRATCH" "SELECT j::text FROM (SELECT id, job_type, letterdist_id, layout_id, created_by FROM jobs WHERE id = '$DELETED') j")
 
 # The purge, for both jobs, and a sequence behind the ids it removed.
@@ -211,6 +254,17 @@ VALUES ('job.purged', 'job', '$GAMES', '$GAMES'), ('job.purged', 'job', '$LEAVE'
 DELETE FROM jobs WHERE id = '$DELETED';
 DELETE FROM player_configs WHERE id = '00000000-0000-0000-0000-0000000000f1';
 DELETE FROM input_data WHERE id = '00000000-0000-0000-0000-0000000000e2';
+-- The archive, as archive.rs leaves one: its rows, and the job's analyses,
+-- standings and requests freed.
+INSERT INTO job_archives (job_id, state, attempt, results_key, search_key, search_blocks, search_racks,
+                          completed_at)
+VALUES ('$ARCHIVED', 'archived', gen_random_uuid(), 'archives/e/results.ndjson.gz',
+        'archives/e/search.ndjson.gz', 1, 30, now());
+INSERT INTO job_archive_blocks (job_id, block, first_rack, byte_offset, byte_length)
+VALUES ('$ARCHIVED', 0, 'E000000', 0, 100);
+DELETE FROM position_analysis_records WHERE job_id = '$ARCHIVED';
+DELETE FROM opening_rack_progress WHERE job_id = '$ARCHIVED';
+DELETE FROM opening_rack_requests WHERE task_id IN (SELECT id FROM tasks WHERE job_id = '$ARCHIVED');
 COMMIT;
 SQL
 # A copy taken after the purge: of a job that went on dispatching, and of a
@@ -316,3 +370,25 @@ for table in leave_rack_staging position_analysis_records position_analysis_move
   [[ "$(val "$PROD" "SELECT last_value >= (SELECT max(id) FROM $table) FROM ${table}_id_seq")" == t ]] \
     || fail "${table}_id_seq is behind its table"
 done
+
+echo "-- an archived job comes back only with UNARCHIVE=1, from a copy taken before it was freed"
+if out=$(restore "$ARCHIVED"); then fail "restored an archived job's rows under its archive: $out"; fi
+[[ "$out" == *"is archived in production"* ]] || fail "not told why: $out"
+if out=$(restore "$GAMES" UNARCHIVE=1); then fail "unarchived a job with no archive: $out"; fi
+[[ "$out" == *"UNARCHIVE=1 is for an archived job"* ]] || fail "not told why: $out"
+if out=$(restore "$ARCHIVED" UNARCHIVE=1 SCRATCH_URL="postgresql:///$LATE?user=$PGUSER_"); then
+  fail "unarchived from a copy taken after the archive freed the job: $out"
+fi
+[[ "$out" == *"taken after the archive began freeing"* ]] || fail "not told why: $out"
+out=$(restore "$ARCHIVED" UNARCHIVE=1) || fail "the unarchive failed: $(tail -5 <<<"$out")"
+[[ "$out" == *"restored and unarchived"* ]] || fail "unexpected summary: $out"
+[[ "$(digest "$PROD" "$ARCHIVED") $(standings "$PROD")" == "$want_archived" ]] \
+  || fail "the archived job's rows came back different: $out"
+[[ "$(val "$PROD" "SELECT (SELECT count(*) FROM job_archives WHERE job_id = '$ARCHIVED')
+                          + (SELECT count(*) FROM job_archive_blocks WHERE job_id = '$ARCHIVED')")" == 0 ]] \
+  || fail "its archive rows are still there, so its reads still use the archive"
+[[ "$(val "$PROD" "SELECT status || ' ' || racks_analyzed FROM jobs WHERE id = '$ARCHIVED'")" == "completed 30" ]] \
+  || fail "the job is not completed with its counters"
+[[ "$(val "$PROD" "SELECT count(*) FROM audit_log WHERE job_id = '$ARCHIVED' AND action = 'job.unarchived'")" == 1 ]] \
+  || fail "no audit row says it was unarchived"
+[[ "$(digest "$PROD" "$OTHER")" == "$want_other" ]] || fail "another job was touched"

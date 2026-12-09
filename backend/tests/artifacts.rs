@@ -98,3 +98,39 @@ async fn a_test_bucket_is_removed_with_everything_in_it() {
     let err = state.artifacts.put("again", vec![4]).await.unwrap_err();
     assert!(err.message.contains("S3 put again failed"), "{name}: {}", err.message);
 }
+
+/// I-ART-6: a ranged read returns exactly the bytes asked for, and a copy is
+/// the source byte for byte with the digest the source has -- in one
+/// `CopyObject`, and in parts (`UploadPartCopy`), the path an object over
+/// 5 GiB takes, here forced with a 12 MiB object and 5 MiB parts. An archive
+/// reads its search file a block at a time this way, and copies a job's
+/// export so (`archive`).
+#[tokio::test]
+async fn a_range_is_its_bytes_and_a_copy_is_its_source_in_one_part_or_many() {
+    use sha2::{Digest, Sha256};
+    let db = TestDb::new().await;
+    let (state, _bucket) = db.state_with_object_store().await;
+    let bytes: Vec<u8> = (0..12 * 1024 * 1024u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
+    let src = "exports/src.ndjson.gz";
+    state.artifacts.put(src, bytes.clone()).await.unwrap();
+
+    let range = state.artifacts.get_range(src, 1_000_003, 70_001).await.unwrap();
+    assert_eq!(&range[..], &bytes[1_000_003..1_070_004]);
+    assert!(state.artifacts.get_range("exports/absent", 0, 10).await.is_err());
+
+    let size = bytes.len() as u64;
+    let digest = hex::encode(Sha256::digest(&bytes));
+    assert_eq!(state.artifacts.size(src).await.unwrap(), Some(size));
+    assert_eq!(state.artifacts.size("exports/absent").await.unwrap(), None);
+    assert_eq!(state.artifacts.digest(src).await.unwrap(), (size, digest.clone()));
+
+    state.artifacts.copy(src, "archives/one.ndjson.gz", size).await.unwrap();
+    assert_eq!(state.artifacts.digest("archives/one.ndjson.gz").await.unwrap(), (size, digest.clone()));
+    let part = 5 * 1024 * 1024;
+    state
+        .artifacts
+        .copy_in_parts_above(src, "archives/parts.ndjson.gz", size, part, part)
+        .await
+        .unwrap();
+    assert_eq!(state.artifacts.digest("archives/parts.ndjson.gz").await.unwrap(), (size, digest));
+}

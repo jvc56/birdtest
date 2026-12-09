@@ -7,7 +7,17 @@
  */
 
 export type StatusTone = 'green' | 'amber' | 'red' | 'grey' | 'blue' | 'player1' | 'player2';
-export type StatusIcon = 'play' | 'pause' | 'check' | 'warn' | 'spark' | 'spin' | 'minus' | 'clock' | 'x';
+export type StatusIcon =
+  | 'play'
+  | 'pause'
+  | 'check'
+  | 'warn'
+  | 'spark'
+  | 'spin'
+  | 'minus'
+  | 'clock'
+  | 'x'
+  | 'box';
 
 export interface Status {
   word: string;
@@ -44,4 +54,16 @@ export function fileStatus(state: string): Status {
 /** A backup run's result. */
 export function backupStatus(ok: boolean): Status {
   return ok ? { word: 'ok', tone: 'green', icon: 'check' } : { word: 'failed', tone: 'red', icon: 'x' };
+}
+
+/**
+ * An opening-rack job's archive, as its page heads it: "archived" from the
+ * moment its rack search reads the archive (`serving`, `freeing`,
+ * `archived`), and nothing while it is only being built or has none. A box,
+ * in grey: like completed, it is done, and nothing about it needs acting on.
+ */
+export function archiveStatus(state: string | null | undefined): Status | null {
+  return state === 'serving' || state === 'freeing' || state === 'archived'
+    ? { word: 'archived', tone: 'grey', icon: 'box' }
+    : null;
 }

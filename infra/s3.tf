@@ -261,4 +261,29 @@ resource "aws_s3_bucket_replication_configuration" "artifacts" {
       storage_class = "STANDARD_IA"
     }
   }
+
+  # Archived jobs (ARCHIVE_PLAN.md): each one's copy of its final export and
+  # its rack search, under `archives/<job>/`. Unlike an export these are not
+  # regenerable once the archive has freed the job's rows -- only a nightly
+  # dump from before then holds them, and dumps age out after 365 days -- so
+  # losing the region would otherwise lose the only copy. No lifecycle rule
+  # expires them here or there beyond `expire-noncurrent-versions`.
+  rule {
+    id       = "job-archives"
+    priority = 3
+    status   = "Enabled"
+
+    filter {
+      prefix = "archives/"
+    }
+
+    delete_marker_replication {
+      status = "Disabled"
+    }
+
+    destination {
+      bucket        = aws_s3_bucket.artifacts_dr.arn
+      storage_class = "STANDARD_IA"
+    }
+  }
 }
