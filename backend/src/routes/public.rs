@@ -576,6 +576,17 @@ async fn job_results(
     if let (JobType::OpeningRack, Some(rack)) = (job.job_type, query.rack.as_ref()) {
         return Ok(Json(rack_lookup(&state, id, rack).await?));
     }
+    // An archived job's analyses are in its archive, which is read a rack at
+    // a time; the feed of them, newest first, is gone with the rows. No page
+    // reads it: the download is the whole corpus.
+    if job.job_type == JobType::OpeningRack && crate::archive::served(&state.read_pool, id).await?.is_some() {
+        return Err(AppError::new(
+            StatusCode::GONE,
+            "archived",
+            "this job is archived: its results are searched by rack (?rack=), and downloaded whole \
+             from its admin page",
+        ));
+    }
 
     // `?worker=` names a contributor; the rows are filtered on who that *is*.
     // A name that belongs to nobody is an empty page, decided here in two
@@ -1087,7 +1098,7 @@ fn micros_to_time(raw: &str) -> Option<chrono::DateTime<chrono::Utc>> {
 /// query over `position_analysis_moves m`: what a move list shows beside each
 /// move (P1-S, P1-BP, P2-S, P2-BP). Empty for a move nothing simulated, and
 /// fewer for a job that recorded fewer. A probe of `(move_id, ply)` per move.
-const FIRST_PLIES: &str = "COALESCE((
+pub(crate) const FIRST_PLIES: &str = "COALESCE((
         SELECT jsonb_agg(jsonb_build_object('ply', p.ply,
                                             'bingo_percentage', p.bingo_percentage,
                                             'average_score', p.average_score)
@@ -1097,7 +1108,9 @@ const FIRST_PLIES: &str = "COALESCE((
 
 /// The ranked move lists for one rack, one per analysis, from
 /// `position_analysis_moves`, each move with its win percentage and its first
-/// two plies' statistics when the rack was simulated.
+/// two plies' statistics when the rack was simulated. An archived job's come
+/// from its archive's search file instead (`archive::lookup`), whose lines
+/// were built by [`live_rack_lookup`] and [`lookup_item`].
 async fn rack_lookup(
     state: &AppState,
     job_id: Uuid,
@@ -1106,7 +1119,24 @@ async fn rack_lookup(
     // As the job's rack index spelt it when it handed the rack out, which is
     // how the record stores it.
     let canonical = crate::jobs::racks::RackIndex::spelling(rack);
+    let items = match crate::archive::served(&state.read_pool, job_id).await? {
+        Some(archive) => crate::archive::lookup(state, job_id, &archive, &canonical).await?,
+        None => live_rack_lookup(&state.read_pool, job_id, &canonical).await?,
+    };
 
+    // A rack's lists come back in one page, so there is nothing to page to.
+    let total = items.len() as i64;
+    Ok(super::CursorPage { items, total, per_page: total.max(1), next_cursor: None })
+}
+
+/// One rack's lookup from the job's records: what [`rack_lookup`] answers for
+/// a job that is not archived, and what an archive's verification compares
+/// its search file with.
+pub(crate) async fn live_rack_lookup(
+    pool: &sqlx::PgPool,
+    job_id: Uuid,
+    canonical: &str,
+) -> AppResult<Vec<serde_json::Value>> {
     // One probe of `(job_id, rack) WHERE game_index IS NULL` rather than a walk
     // of the job's tasks. `game_index IS NULL` is what keeps an incidentally
     // captured in-game position with the same rack out of an opening-rack
@@ -1133,8 +1163,8 @@ async fn rack_lookup(
          WHERE r.job_id = $1 AND r.rack = $2 AND r.game_index IS NULL",
     )
     .bind(job_id)
-    .bind(&canonical)
-    .fetch_one(&state.read_pool)
+    .bind(canonical)
+    .fetch_one(pool)
     .await?;
     let per_analysis = RACK_LOOKUP_MOVES / analyses.max(1);
     let rows = sqlx::query(&format!(
@@ -1146,36 +1176,34 @@ async fn rack_lookup(
          ORDER BY r.id ASC, m.rank ASC"
     ))
     .bind(job_id)
-    .bind(&canonical)
+    .bind(canonical)
     .bind(per_analysis)
-    .fetch_all(&state.read_pool)
+    .fetch_all(pool)
     .await?;
+    Ok(rows.iter().map(lookup_item).collect())
+}
 
-    let items: Vec<serde_json::Value> = rows
-        .into_iter()
-        .map(|r| {
-            serde_json::json!({
-                "analysis": r.get::<i32, _>("analysis"),
-                "rank": r.get::<i16, _>("rank"),
-                "move": r.get::<String, _>("move"),
-                "score": r.get::<i32, _>("score"),
-                "equity": r.get::<f64, _>("equity"),
-                "iterations": r.get::<Option<i64>, _>("iterations"),
-                "win_percentage": r.get::<Option<f64>, _>("win_percentage"),
-                "plies": r.get::<serde_json::Value, _>("plies"),
-            })
-        })
-        .collect();
-
-    // A rack's lists come back in one page, so there is nothing to page to.
-    let total = items.len() as i64;
-    Ok(super::CursorPage { items, total, per_page: total.max(1), next_cursor: None })
+/// One move of a rack lookup, from a row with the columns
+/// [`live_rack_lookup`] selects. The archive's build reads the same columns
+/// (`archive::write_search`) and makes its lines with this, so an archived
+/// lookup is the live one by construction.
+pub(crate) fn lookup_item(r: &sqlx::postgres::PgRow) -> serde_json::Value {
+    serde_json::json!({
+        "analysis": r.get::<i32, _>("analysis"),
+        "rank": r.get::<i16, _>("rank"),
+        "move": r.get::<String, _>("move"),
+        "score": r.get::<i32, _>("score"),
+        "equity": r.get::<f64, _>("equity"),
+        "iterations": r.get::<Option<i64>, _>("iterations"),
+        "win_percentage": r.get::<Option<f64>, _>("win_percentage"),
+        "plies": r.get::<serde_json::Value, _>("plies"),
+    })
 }
 
 /// The most moves a rack lookup lists across all of a rack's analyses: as
 /// many as one analysis can record (`num_plays_recorded` is at most
 /// `i16::MAX`), shared out evenly between them.
-const RACK_LOOKUP_MOVES: i64 = i16::MAX as i64;
+pub(crate) const RACK_LOOKUP_MOVES: i64 = i16::MAX as i64;
 
 #[derive(Deserialize)]
 struct RackSamplesQuery {
@@ -1228,6 +1256,10 @@ async fn rack_samples(
     }
     let n = query.n.unwrap_or(10).clamp(1, MAX_RACK_SAMPLES) as usize;
     let pool = &state.read_pool;
+    // An archived job's from its archive's blocks: its records are gone.
+    if let Some(archive) = crate::archive::served(pool, id).await? {
+        return Ok(Json(RackSamples { racks: crate::archive::sample(&state, id, &archive, n).await? }));
+    }
 
     // In the index's order, so the read is a range of it however few of the
     // table's records are this job's: unordered, the planner may scan the
@@ -1790,6 +1822,16 @@ pub(super) async fn job_results_stream(
             "?positions=true is for games and game-pairs jobs, which can capture positions \
              while playing; an opening-rack job's stream already is its positions",
         ));
+    }
+
+    // An archived job's are its archive's copy of its final export, which
+    // never expires; its rows are, or are about to be, gone.
+    if let Some(archive) = crate::archive::served(&state.pool, id).await? {
+        let url = state
+            .artifacts
+            .presigned_get(&archive.results_key, crate::exports::DOWNLOAD_URL_TTL)
+            .await?;
+        return Ok((StatusCode::SEE_OTHER, [(axum::http::header::LOCATION, url)]).into_response());
     }
 
     // A completed job's results are immutable, so an export of them is a stable

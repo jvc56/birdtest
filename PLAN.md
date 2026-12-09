@@ -7478,6 +7478,60 @@ CREATE INDEX job_exports_job_idx ON job_exports (job_id, requested_at DESC);
 -- second, and each holds a pool connection for the whole corpus read.
 CREATE UNIQUE INDEX job_exports_one_running_idx ON job_exports (job_id) WHERE state = 'running';
 
+-- Archives (migration 0007; ARCHIVE_PLAN.md, archive.rs)
+--
+-- A completed opening-rack job's analyses moved out of Postgres. The archive
+-- keeps what the site reads them for: the results download (a copy of the
+-- final export) and the rack search (a file of every analysed rack's lookup,
+-- sorted by rack, read by byte range through job_archive_blocks). Then it
+-- deletes the job's position_analysis_*, opening_rack_progress and
+-- opening_rack_requests rows; the job row, its counters, tasks, claims and
+-- export rows stay. Reads switch to the archive from 'serving', before
+-- anything is deleted. Objects live under archives/<job>/<attempt>/, which no
+-- lifecycle rule expires and which replicates to the DR bucket.
+CREATE TABLE job_archives (
+    job_id          UUID PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+    state           TEXT NOT NULL
+                    CHECK (state IN ('building', 'serving', 'freeing', 'archived', 'failed')),
+    -- Every write of the background task is guarded on it, and the object
+    -- keys carry it: a stale build can touch nothing of a later attempt.
+    attempt         UUID NOT NULL,
+    export_id       UUID REFERENCES job_exports(id) ON DELETE SET NULL,
+    results_key       TEXT,
+    results_bytes     BIGINT,
+    results_sha256    TEXT,
+    results_row_count BIGINT,
+    search_key      TEXT,
+    search_bytes    BIGINT,
+    search_sha256   TEXT,
+    search_racks    BIGINT,
+    search_blocks   INT,
+    census          TEXT,    -- job_census when the archive started
+    freed_through   TEXT,    -- keyset cursor (a rack) of the batched delete
+    error           TEXT,
+    requested_by    UUID REFERENCES users(id) ON DELETE SET NULL,
+    requested_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    serving_at      TIMESTAMPTZ,
+    completed_at    TIMESTAMPTZ,
+    CONSTRAINT job_archives_objects CHECK (
+        state IN ('building', 'failed')
+        OR (results_key IS NOT NULL AND search_key IS NOT NULL AND search_blocks IS NOT NULL)
+    )
+);
+
+-- The search file's blocks: each a gzip member of whole racks (about 256 KB
+-- of NDJSON before compression). A search reads the block whose first rack is
+-- the greatest at or before the rack sought, then one ranged GET.
+CREATE TABLE job_archive_blocks (
+    job_id       UUID NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    block        INT  NOT NULL CHECK (block >= 0),
+    first_rack   TEXT NOT NULL,
+    byte_offset  BIGINT NOT NULL CHECK (byte_offset >= 0),
+    byte_length  INT  NOT NULL CHECK (byte_length > 0),
+    PRIMARY KEY (job_id, block)
+);
+CREATE UNIQUE INDEX job_archive_blocks_rack_idx ON job_archive_blocks (job_id, first_rack);
+
 -- Tasks
 
 CREATE TYPE task_state AS ENUM ('available', 'claimed', 'completed');

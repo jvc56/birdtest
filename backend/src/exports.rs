@@ -280,8 +280,9 @@ async fn refuse_unsettled(state: &AppState, job: &Job) -> AppResult<()> {
 /// How many exports build at once. Each holds a main-pool connection for the
 /// whole of its corpus read -- minutes, for a full opening-rack job -- on the
 /// pool claims and submissions share; beyond these, an export waits its turn
-/// `running`.
-static EXPORT_BUILDS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+/// `running`. An archive's build takes a turn too (`archive`): it reads the
+/// whole job as an export does.
+pub(crate) static EXPORT_BUILDS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
 /// Longer than any build of a real corpus takes. A row still `running` past
 /// it is a build that hung (a stalled store call) rather than one in progress,

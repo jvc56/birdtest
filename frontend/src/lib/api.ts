@@ -434,6 +434,11 @@ export interface JobStats {
      * in a row hit the time limit. Null for a job an admin switched off.
      */
     set_aside_reason: string | null;
+    /**
+     * An opening-rack job's archive, while it has one that has not failed.
+     * From `serving` on its rack search reads the archive; see `JobArchive`.
+     */
+    archive: ArchiveState | null;
   };
   tasks_total: number;
   tasks_completed: number;
@@ -759,6 +764,45 @@ export interface JobExport {
   positions_download_url?: string;
 }
 
+/**
+ * Where an archive of a completed opening-rack job stands: building (copying
+ * the export, writing and checking the search file), serving (reads use it),
+ * freeing (the job's analyses being deleted), archived, or failed (the job
+ * untouched; it may be archived again). See ARCHIVE_PLAN.md.
+ */
+export type ArchiveState = 'building' | 'serving' | 'freeing' | 'archived' | 'failed';
+
+export interface JobArchive {
+  job_id: string;
+  state: ArchiveState;
+  export_id: string | null;
+  results_bytes: number | null;
+  results_sha256: string | null;
+  results_row_count: number | null;
+  search_bytes: number | null;
+  search_sha256: string | null;
+  search_racks: number | null;
+  search_blocks: number | null;
+  /** What the job held when the archive started: what it frees. */
+  census: string | null;
+  /** While freeing: the last rack whose analyses are deleted. */
+  freed_through: string | null;
+  error: string | null;
+  requested_at: string;
+  serving_at: string | null;
+  completed_at: string | null;
+}
+
+export interface ArchiveDetail {
+  archive: JobArchive | null;
+  /** Why the job cannot be archived now; null when it can. */
+  refusal: string | null;
+  /** Once reads use the archive: its copy of the final export, valid for an hour. */
+  download_url?: string;
+  /** While the job can be archived: about how many bytes of analyses archiving frees. */
+  estimated_bytes_freed?: number;
+}
+
 /** Per generation, what rebuilding a leave job's KLV from the database found. */
 export interface ArtifactRebuild {
   generation: number;
@@ -932,6 +976,13 @@ export const api = {
     post<{ id: string; state: string }>(`/api/admin/jobs/${id}/export`),
   /** The newest export; `404` when the job has never been exported. */
   jobExport: (id: string) => get<JobExport>(`/api/admin/jobs/${id}/export`),
+  /**
+   * Archives a completed opening-rack job: `202` with it `building`; `409`
+   * naming the precondition that does not hold.
+   */
+  startArchive: (id: string) => post<JobArchive>(`/api/admin/jobs/${id}/archive`),
+  /** The job's archive, if any, and why it cannot be archived now, if it cannot. */
+  jobArchive: (id: string) => get<ArchiveDetail>(`/api/admin/jobs/${id}/archive`),
   /** Leave generation: fold staged results into the rack totals now rather than at the next sweep. */
   mergeLeaveProgress: (id: string) =>
     post<{ folds_merged: number; racks_updated: number }>(

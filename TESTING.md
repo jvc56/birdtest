@@ -130,6 +130,7 @@ incidentally by higher tiers.
 | `audit.rs` | 2 | Covered (`I-AUDIT-*`) |
 | `artifacts.rs` | 1 + 2 | Covered (`U-ART-1`; `I-ART-*`, needs `TEST_S3_ENDPOINT`) |
 | `exports.rs` | 2 | Covered (`I-EXPORT-*`, needs `TEST_S3_ENDPOINT`) |
+| `archive.rs` | 1 + 2 | Covered (`U-ARCH-*`; `I-ARCHIVE-*`, needs `TEST_S3_ENDPOINT`) |
 | `sse.rs` | 3 | Covered (`sse::tests`, `A-PUBLIC-5`, `-6`, `-6a`) |
 | `ratelimit.rs` | 3 | Covered (`A-AUTH-11`, `A-WORKER-14`, `A-BOUND-1`, `-2`) |
 | `auth/mod.rs` (extractors) | 3 | Covered (`A-AUTHZ-*`) |
@@ -865,6 +866,28 @@ path, nothing recognisable, and a bomb by compression ratio.)
   `artifacts::tests::presign_ttl_is_the_shorter_less_a_minute_and_never_zero`,
   offline. That ECS hands out credentials with an hour left is not testable
   here.)* (Thirty-third audit, pass 1.)
+
+### `U-ARCH-*` — an archive's search file (`archive.rs`)
+
+The file an archived opening-rack job's rack search reads (ARCHIVE_PLAN.md,
+"The search file"): NDJSON lines in rack order, packed into gzip members of
+about 256 KB, each found by its first rack.
+
+- `U-ARCH-1` A block inflates to the lines that went in, and every rack is
+  found in the block the lookup's rule picks (the greatest first rack at or
+  before it). *(Covered:
+  `archive::tests::every_rack_is_found_in_the_block_a_lookup_picks`.)*
+- `U-ARCH-2` A rack is never split across two blocks, however long its line.
+  *(Covered: `archive::tests::a_rack_never_spans_two_blocks`.)*
+- `U-ARCH-3` A rack before the first block, between two racks, after the last,
+  or a prefix of one that is there, is found nowhere. *(Covered:
+  `archive::tests::a_rack_never_analysed_is_found_nowhere`.)*
+- `U-ARCH-4` The concatenated members read whole as one `.gz` (`zcat`).
+  *(Covered: `archive::tests::the_file_reads_whole_as_one_gzip_stream`.)*
+- `U-ARCH-5` A line is the rack, then its items, and parses back as JSON.
+  *(Covered: `archive::tests::a_line_starts_with_its_rack`.)*
+- `U-ARCH-6` The verify step's sample reservoir keeps its size. *(Covered:
+  `archive::tests::a_reservoir_keeps_its_size`.)*
 
 ---
 
@@ -2742,6 +2765,12 @@ Against a real MinIO (`TEST_S3_ENDPOINT`), one bucket per test.
   for that host and downloads there. *(Covered:
   `artifacts::a_download_link_is_signed_for_the_public_endpoint`.)*
 
+- `I-ART-6` A ranged read returns exactly the bytes asked for, and a copy is
+  the source byte for byte with its digest, in one `CopyObject` and in parts
+  (`UploadPartCopy`, the path an object over 5 GiB takes, forced here with
+  small parts). *(Covered:
+  `artifacts::a_range_is_its_bytes_and_a_copy_is_its_source_in_one_part_or_many`.)*
+
 ### `I-EXPORT-*` — exports (`exports.rs`)
 
 A job's corpus, written once to the object store: a completed job's final
@@ -2847,6 +2876,41 @@ runs against a real MinIO.
   job with records and one without. *(Covered:
   `exports::whether_a_job_captured_positions_is_one_index_probe`.)*
   (Thirty-third audit, pass 4.)
+
+### `I-ARCHIVE-*` — archiving an opening-rack job (`archive.rs`)
+
+ARCHIVE_PLAN.md: a completed opening-rack job's analyses move to the object
+store, and the site's rack search and download keep working. Against a real
+MinIO.
+
+- `I-ARCHIVE-1` An archived job answers every rack lookup with the JSON it
+  answered before, a rack it never analysed with nothing, and "random rack"
+  with racks it analysed; its download is the final export byte for byte
+  (the admin link and the results stream's redirect); the unfiltered feed is
+  `410`; every row of its analyses, standings and requests is gone, while its
+  tasks, claims and counters stay and another job's rows are untouched; the
+  audit has the start, the switch and the finish. *(Covered:
+  `archive::an_archived_job_keeps_its_search_and_download_and_frees_its_rows`.)*
+- `I-ARCHIVE-2` An archive is refused, with the reason, for a job that is not
+  opening-rack, not completed, analysed nothing, has claims in flight, has no
+  final export from the last 29 days, or is archived already; nothing is
+  written. *(Covered:
+  `archive::an_archive_is_refused_until_its_preconditions_hold`.)*
+- `I-ARCHIVE-3` An archived job is frozen (consensus change, export,
+  allocation and a second archive refused); a purge or a delete removes its
+  archive rows and objects. *(Covered:
+  `archive::an_archived_job_is_frozen_until_purged_or_deleted`.)*
+- `I-ARCHIVE-4` An archive whose verify fails is `failed`, removes what it
+  wrote and leaves the job as it was; started again once the cause is fixed,
+  it archives. *(Covered:
+  `archive::a_failed_verify_leaves_the_job_untouched_and_retryable`.)*
+- `I-ARCHIVE-5` A free stopped part way resumes from its cursor at the sweep
+  and finishes; an archive left `building` by a restart is failed at startup
+  with its objects removed. *(Covered:
+  `archive::a_stopped_free_resumes_and_an_orphaned_build_fails`.)*
+- `I-ARCHIVE-6` A purge or delete is refused while the job's archive is being
+  built or freed. *(Covered:
+  `archive::a_purge_waits_for_an_archive_in_progress`.)*
 
 ### `I-DATA-*` — the pinned-row invariant
 

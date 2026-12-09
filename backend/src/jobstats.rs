@@ -118,6 +118,10 @@ pub struct JobSummary {
     /// Why the server switched the job off, while it is off: its tasks kept
     /// hitting the time limit. `None` for a job an admin switched off.
     pub set_aside_reason: Option<String>,
+    /// An opening-rack job's archive, while it has one that has not failed:
+    /// `building`, `serving`, `freeing` or `archived` (`archive`). From
+    /// `serving` on, its rack search reads the archive.
+    pub archive: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -580,6 +584,11 @@ async fn compute_inner(
     let tasks_total: i64 = counts.get("total");
     let tasks_completed: i64 = counts.get("completed");
 
+    let archive = match job.job_type {
+        JobType::OpeningRack => crate::archive::live_state(&mut *conn, job.id).await?,
+        _ => None,
+    };
+
     let (throughput, eta_seconds) = estimate_pace(&mut *conn, job, &games).await?;
     let (workers, other_workers) = contributors_on(&mut *conn, job.id, contributors_max_age).await?;
 
@@ -614,6 +623,7 @@ async fn compute_inner(
             set_aside_reason: (job.status == crate::models::job::JobStatus::Inactive)
                 .then(|| job.set_aside_reason.clone())
                 .flatten(),
+            archive,
         },
         tasks_total,
         tasks_completed,

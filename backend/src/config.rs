@@ -110,6 +110,12 @@ pub struct Config {
     /// rate and SES refused them -- lost mail, and the mail-failed alarm, at
     /// any visitor's call (the audit's pass 25).
     pub mail_max_per_second: u32,
+    /// How long an archive waits between two batches of the rows it frees
+    /// (`archive::free`): freeing a full opening-rack job deletes tens of
+    /// millions of rows, and a pause after each batch keeps that from taking
+    /// the database's whole I/O budget while workers submit. 200 ms by
+    /// default; 0 in tests.
+    pub archive_free_pause: Duration,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -327,6 +333,7 @@ impl Config {
                 .trim_end_matches('/')
                 .to_string(),
             trusted_proxy_hops: parsed(lookup, "TRUSTED_PROXY_HOPS", 0usize)?,
+            archive_free_pause: Duration::from_millis(parsed_u64("ARCHIVE_FREE_PAUSE_MS", 200)?),
             mail_max_per_second: match parsed(lookup, "MAIL_MAX_PER_SECOND", 1u32)? {
                 // Past a billion the pacer's period is 0, and startup panicked.
                 n @ 1..=1000 => n,
@@ -404,6 +411,7 @@ mod tests {
             }),
             ("TRUSTED_PROXY_HOPS", "0", "2", |c| c.trusted_proxy_hops.to_string()),
             ("MAIL_MAX_PER_SECOND", "1", "14", |c| c.mail_max_per_second.to_string()),
+            ("ARCHIVE_FREE_PAUSE_MS", "200", "0", |c| c.archive_free_pause.as_millis().to_string()),
             ("GITHUB_API_URL", "https://api.github.com", "http://fixtures:80", |c| {
                 c.github_api_url.clone()
             }),
