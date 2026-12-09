@@ -79,7 +79,15 @@ resource "aws_db_instance" "main" {
   instance_class        = var.db_instance_class
   allocated_storage     = var.db_allocated_storage
   max_allocated_storage = min(var.db_allocated_storage * 5, 65536) # RDS's ceiling
-  storage_encrypted     = true
+  # gp3, not the provider's gp2 default: the same $0.115/GB-month, and 3,000
+  # IOPS and 125 MiB/s guaranteed under 400 GiB, where a 40 GiB gp2 volume
+  # guarantees 120 IOPS and bursts above that only on credits. A job's
+  # export or archive build reads at over 1,000 IOPS for hours, which on gp2
+  # emptied the credits and left the site at 120 (2026-12-09). Changing the
+  # type is online, with no restart; RDS then refuses another storage change
+  # for six hours.
+  storage_type      = var.db_storage_type
+  storage_encrypted = true
 
   db_name  = var.project
   username = var.project

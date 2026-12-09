@@ -129,6 +129,17 @@ variable "db_allocated_storage" {
   }
 }
 
+variable "db_storage_type" {
+  description = "The database volume's type. gp3 costs what gp2 does and needs no burst credits (rds.tf)."
+  type        = string
+  default     = "gp3"
+
+  validation {
+    condition     = contains(["gp2", "gp3"], var.db_storage_type)
+    error_message = "db_storage_type must be gp2 or gp3."
+  }
+}
+
 variable "scheduled_tasks_enabled" {
   description = <<-EOT
     Whether the scheduled tasks run: the derived-data builder, the nightly
