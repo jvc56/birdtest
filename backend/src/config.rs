@@ -116,6 +116,17 @@ pub struct Config {
     /// the database's whole I/O budget while workers submit. 200 ms by
     /// default; 0 in tests.
     pub archive_free_pause: Duration,
+    /// The fewest records an archived job must hold, besides at least half
+    /// of all of them, to be freed by rebuilding the analysis tables rather
+    /// than rack by rack (`archive::free_plan`). 50,000 by default: below
+    /// that the batches finish in an hour or two even on the smallest
+    /// instance.
+    pub archive_rebuild_min_records: u64,
+    /// How long a rebuild waits for each of its table locks before it gives
+    /// up and leaves the free for the sweep: a long reader such as the
+    /// nightly dump otherwise holds the swap, and every page queued behind
+    /// it. 20 s by default.
+    pub archive_rebuild_lock_wait: Duration,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -334,6 +345,8 @@ impl Config {
                 .to_string(),
             trusted_proxy_hops: parsed(lookup, "TRUSTED_PROXY_HOPS", 0usize)?,
             archive_free_pause: Duration::from_millis(parsed_u64("ARCHIVE_FREE_PAUSE_MS", 200)?),
+            archive_rebuild_min_records: parsed_u64("ARCHIVE_REBUILD_MIN_RECORDS", 50_000)?,
+            archive_rebuild_lock_wait: Duration::from_millis(parsed_u64("ARCHIVE_REBUILD_LOCK_WAIT_MS", 20_000)?),
             mail_max_per_second: match parsed(lookup, "MAIL_MAX_PER_SECOND", 1u32)? {
                 // Past a billion the pacer's period is 0, and startup panicked.
                 n @ 1..=1000 => n,
@@ -412,6 +425,10 @@ mod tests {
             ("TRUSTED_PROXY_HOPS", "0", "2", |c| c.trusted_proxy_hops.to_string()),
             ("MAIL_MAX_PER_SECOND", "1", "14", |c| c.mail_max_per_second.to_string()),
             ("ARCHIVE_FREE_PAUSE_MS", "200", "0", |c| c.archive_free_pause.as_millis().to_string()),
+            ("ARCHIVE_REBUILD_MIN_RECORDS", "50000", "0", |c| c.archive_rebuild_min_records.to_string()),
+            ("ARCHIVE_REBUILD_LOCK_WAIT_MS", "20000", "500", |c| {
+                c.archive_rebuild_lock_wait.as_millis().to_string()
+            }),
             ("GITHUB_API_URL", "https://api.github.com", "http://fixtures:80", |c| {
                 c.github_api_url.clone()
             }),
