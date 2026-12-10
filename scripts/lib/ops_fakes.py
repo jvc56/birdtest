@@ -11,11 +11,13 @@ state:
                      list-object-versions and delete-objects (a bucket with no
                      file answers the older two-version listing)
   ecr/<repo>:<tag>   the images ECR holds (`docker push` adds one)
-  desired            the backend's service's desired count
-  desired_frontend   the frontend's service's
-  running_image      the backend image the backend's service runs (set by
+  desired            the service's desired count
+  desired_frontend   the frontend's own service's (FAKE_SPLIT_FRONTEND)
+  running_image      the image the service's backend container runs (set by
                      apply)
-  running_frontend_image   the frontend image the frontend's service runs
+  running_frontend_image   the image the frontend's container runs: in the
+                     service's task, or in the frontend's own service's on a
+                     split stack
   runtask/<n>.json   each `ecs run-task`'s --overrides
   rds/<name>         an instance, holding its DbiResourceId
   ssm/<name>         a parameter's value
@@ -25,9 +27,10 @@ state:
 Behaviour switches, from the environment: FAKE_STS_FAIL, FAKE_PLAN_RC (2),
 FAKE_APPLY_RC (0), FAKE_APPLY_TOUCH_S3 (someone else uploads prod.tfvars
 during the apply), FAKE_ROLLBACK (backend, frontend or 1 for the backend:
-that service keeps running the old image), FAKE_NO_FRONTEND_SERVICE (a stack
-from before the frontend had a service of its own, until an apply makes it:
-frontend_service_made), FAKE_CI ("completed
+that container keeps running the old image), FAKE_SPLIT_FRONTEND (a stack
+applied before the frontend moved into the service's task: the frontend runs
+in a service of its own, and the service's task has no frontend container,
+until an apply moves it: frontend_merged), FAKE_CI ("completed
 success <url>"), FAKE_WORKSPACE (default), FAKE_TASK_EXIT (0: a one-off task's
 container exit code).
 """
@@ -262,8 +265,14 @@ def s3_versions(op, opt):
     out(json.dumps({"Errors": errors}) if errors else "{}")
 
 
+def split():
+    """The frontend still has a service of its own (FAKE_SPLIT_FRONTEND)."""
+    return bool(os.environ.get("FAKE_SPLIT_FRONTEND")) and not os.path.exists(path("frontend_merged"))
+
+
 def ecs(op, opt, q):
-    # The backend's service is the cluster's name; the frontend's has -frontend.
+    # The service is the cluster's name; the frontend's own, on a split stack,
+    # has -frontend.
     svc = opt.get("--service") or opt.get("--services") or "birdtest"
     front = svc.endswith("-frontend")
     desired_file = path("desired_frontend" if front else "desired")
@@ -273,9 +282,10 @@ def ecs(op, opt, q):
             write(desired_file, opt["--desired-count"])
         out(opt.get("--desired-count", svc))
     elif op == "describe-services":
-        if front and os.environ.get("FAKE_NO_FRONTEND_SERVICE") \
-                and not os.path.exists(path("frontend_service_made")):
+        if front and not split():
             out("None")  # services[0] of a MISSING service, as text
+        elif "status" in q and "deployments" not in q:
+            out("ACTIVE")
         elif "desiredCount" in q or "runningCount" in q:
             out(desired)
         elif "rolloutState" in q:
@@ -290,7 +300,14 @@ def ecs(op, opt, q):
             out("{}")
     elif op == "describe-task-definition":
         front_td = opt.get("--task-definition", "").split("/")[-1].startswith("birdtest-frontend")
-        out(read(path("running_frontend_image" if front_td else "running_image"), "None").strip())
+        if "name=='frontend'" in q:
+            # The frontend's own task's, or the service's once it holds one.
+            has = front_td or not split()
+            out(read(path("running_frontend_image"), "None").strip() if has else "None")
+        elif front_td:
+            out("None")
+        else:
+            out(read(path("running_image"), "None").strip())
     elif op == "run-task":
         n = runtask_count() + 1
         write(path("runtask", "%d.json" % n), opt.get("--overrides", "{}"))
@@ -401,7 +418,7 @@ def terraform(args):
             write(path("running_image"), tfvar(tfvars, "backend_image"))
         if rolled_back != "frontend":
             write(path("running_frontend_image"), tfvar(tfvars, "frontend_image"))
-        write(path("frontend_service_made"), "")
+        write(path("frontend_merged"), "")
         if os.environ.get("FAKE_APPLY_TOUCH_S3"):
             p = path("s3", "state-bucket", "birdtest", "prod.tfvars")
             write(p, read(p) + "# someone else\n")

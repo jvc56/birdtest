@@ -4,21 +4,21 @@
 #   scripts/deploy.sh [--all] [--reset-db] [--set KEY=VALUE]... [--skip-ci-check]
 #                     [--schema-unchanged]
 #
-# Only what the commit changed is rebuilt and redeployed. The backend and the
-# frontend are two ECS services, each with its own image variable, and a
-# frontend release rolls with no gap while a backend one stops its single task
-# first (infra/ecs.tf) -- so a change to the pages alone never stops the
-# backend.
+# Only what the commit changed is rebuilt. The backend and the frontend are
+# two containers of one ECS task, each with its own image variable, so an
+# image this commit leaves alone is neither rebuilt nor retagged; but either
+# one changing replaces the task, which stops before its successor starts
+# (infra/ecs.tf), so every release has the gap.
 #
 # In order, stopping at the first thing wrong:
 #   1. the checkout: no uncommitted changes, HEAD on origin/main, and CI green
 #      for HEAD (`gh run list`; --skip-ci-check overrides, for an emergency);
 #   2. the stack: login, Terraform outputs, prod.tfvars from the state bucket;
-#   3. what is live: the image each service's task definition runs, which must
+#   3. what is live: the image each container (backend, frontend) runs, which must
 #      be the one prod.tfvars names (if ECS's circuit breaker went back to an
 #      older one, scripts/rollback.sh makes Terraform agree first). Each tag
-#      is the commit that service was built from;
-#   4. what changed: `git diff` from each service's live commit to HEAD, by
+#      is the commit that image was built from;
+#   4. what changed: `git diff` from each container's live commit to HEAD, by
 #      path (ops_path_components in scripts/lib/ops.sh):
 #        frontend/                                    -> the frontend
 #        backend/, docker/ (the MAGPIE pin), Cargo.*,
@@ -31,8 +31,8 @@
 #        read (backup.sh, restore-drill.sh,
 #        restore-job.sh)                              -> the plan and apply
 #      and nothing else (docs, e2e/, worker/) deploys anything. --all takes
-#      both services whatever changed; a live commit this checkout does not
-#      know takes its service. Nothing to deploy, no --set and no --reset-db:
+#      both images whatever changed; a live commit this checkout does not
+#      know takes its image. Nothing to deploy, no --set and no --reset-db:
 #      it says so and stops;
 #   5. MAGPIE, when the backend is deployed: the commit docker/Dockerfile pins
 #      is on MAGPIE's origin/main (MAGPIE_DIR, default
@@ -60,8 +60,8 @@
 #      every version under pg/ in the backups bucket and its DR replica
 #      deleted (RUNBOOK, "Resetting the production database");
 #  11. the apply, the backend started again after a reset, prod.tfvars
-#      uploaded, a line in ~/birdtest-releases.log (with each service's image,
-#      before and after), and the wait until both services run what was
+#      uploaded, a line in ~/birdtest-releases.log (with each container's image,
+#      before and after), and the wait until both containers run what was
 #      deployed and both target groups are healthy (a circuit-breaker
 #      rollback is reported, with scripts/rollback.sh as the next step).
 #
@@ -144,7 +144,7 @@ live_tag() {  # service -> the tag of the image it runs
     running=$(ops_running_frontend_image) || running=""
   fi
   if [[ -n "$running" && "$running" != None && "$running" != "$named" ]]; then
-    ops_die "the $svc's service runs $running, but prod.tfvars (and Terraform) name $named: ECS's circuit breaker rolled it back. Run scripts/rollback.sh first (RUNBOOK.md, \"Rolling back a deploy\"), then deploy"
+    ops_die "the $svc container runs $running, but prod.tfvars (and Terraform) name $named: ECS's circuit breaker rolled it back. Run scripts/rollback.sh first (RUNBOOK.md, \"Rolling back a deploy\"), then deploy"
   fi
   ops_image_tag "$named"
 }

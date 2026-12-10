@@ -103,8 +103,9 @@ ops_login() {
 tf() { terraform -chdir="$OPS_INFRA" output "$@"; }
 
 # Sets OPS_WORKSPACE, OPS_REGION (exported as AWS_REGION/AWS_DEFAULT_REGION),
-# OPS_CLUSTER, OPS_SERVICE (the backend's), OPS_FRONTEND_SERVICE and
-# OPS_VARFILES.
+# OPS_CLUSTER, OPS_SERVICE (the service: the backend's container and the
+# frontend's), OPS_FRONTEND_SERVICE (the frontend's own service, on a stack
+# applied before the two were one task again) and OPS_VARFILES.
 ops_stack() {
   OPS_WORKSPACE=$(terraform -chdir="$OPS_INFRA" workspace show) \
     || ops_die "terraform cannot read infra/: run  terraform -chdir=infra init  first"
@@ -121,9 +122,11 @@ ops_stack() {
   # during a region loss, is usually the region that was lost.
   export AWS_REGION=$OPS_REGION AWS_DEFAULT_REGION=$OPS_REGION
   OPS_CLUSTER=$(tf -raw cluster_name)
-  # The backend's service, the cluster and the target groups share the stack's
-  # name (infra/ecs.tf): by name, not by an output, so that a stack applied
-  # before the frontend had a service of its own is named the same way.
+  # The service, the cluster and the target groups share the stack's name
+  # (infra/ecs.tf): by name, not by an output, so that a stack applied before
+  # the frontend moved into the service's task is named the same way. The
+  # frontend's own service is named for that stack: the deploy that applies
+  # the move finds it, waits on it, and Terraform destroys it.
   OPS_SERVICE=$OPS_CLUSTER
   OPS_FRONTEND_SERVICE=$OPS_CLUSTER-frontend
   OPS_VARFILES=(-var-file=prod.tfvars)
@@ -415,7 +418,7 @@ ops_start_service() {
 }
 
 # The image of CONTAINER in SERVICE's primary deployment; fails when there is
-# no such service (the frontend's, on a stack applied before it had one).
+# no such service, and prints None when its task has no such container.
 ops_running_image() {
   local service=$1 container=$2 td
   td=$(aws ecs describe-services --cluster "$OPS_CLUSTER" --services "$service" \
@@ -426,12 +429,40 @@ ops_running_image() {
 }
 
 ops_running_backend_image() { ops_running_image "$OPS_SERVICE" backend; }
-ops_running_frontend_image() { ops_running_image "$OPS_FRONTEND_SERVICE" frontend; }
+
+# The service whose task runs the frontend's container: the service's own,
+# since the frontend moved into its task (infra/ecs.tf); on a stack applied
+# before that, the frontend's own service.
+ops_frontend_service() {
+  local image
+  image=$(ops_running_image "$OPS_SERVICE" frontend) || image=""
+  if [[ -n "$image" && "$image" != None && "$image" != null ]]; then
+    printf '%s' "$OPS_SERVICE"
+  else
+    printf '%s' "$OPS_FRONTEND_SERVICE"
+  fi
+}
+
+ops_running_frontend_image() { ops_running_image "$(ops_frontend_service)" frontend; }
+
+# Whether SERVICE exists and is ACTIVE. A deleted service is described as
+# INACTIVE for a while, with no deployments, and one never made is MISSING
+# (no services[0]): neither has anything to wait for.
+ops_service_active() {
+  local status
+  status=$(aws ecs describe-services --cluster "$OPS_CLUSTER" --services "$1" \
+    --query 'services[0].status' --output text 2>/dev/null) || status=""
+  [[ "$status" == ACTIVE ]]
+}
 
 # Waits for SERVICE's deployment to settle: a single deployment, COMPLETED.
 # A circuit-breaker rollback settles too, on the old image.
 ops_wait_settled() {
   local service=$1 i out lines state
+  if ! ops_service_active "$service"; then
+    ops_say "no active service $service: nothing to wait for"
+    return 0
+  fi
   for i in $(seq 240); do
     out=$(aws ecs describe-services --cluster "$OPS_CLUSTER" --services "$service" \
       --query 'services[0].deployments[].[status, rolloutState]' --output text 2>/dev/null) || out=""
@@ -450,8 +481,10 @@ ops_wait_settled() {
   done
 }
 
-# Waits for both services' deployments to settle, then checks each runs what
-# was deployed -- BACKEND and FRONTEND, the images prod.tfvars names; an
+# Waits for the deployments to settle -- the service's, and the frontend's own
+# service's while a stack still has one (the apply that moves the frontend
+# into the service's task destroys it) -- then checks each container runs
+# what was deployed -- BACKEND and FRONTEND, the images prod.tfvars names; an
 # empty one is not checked -- then waits for both target groups. A
 # circuit-breaker rollback is said here, with what to do.
 ops_wait_release() {
@@ -463,18 +496,18 @@ ops_wait_release() {
   for service in "$OPS_SERVICE" "$OPS_FRONTEND_SERVICE"; do
     ops_wait_settled "$service"
   done
-  for service in "$OPS_SERVICE" "$OPS_FRONTEND_SERVICE"; do
-    if [[ "$service" == "$OPS_SERVICE" ]]; then
-      container=backend expected=$expected_backend
+  for container in backend frontend; do
+    if [[ "$container" == backend ]]; then
+      service=$OPS_SERVICE expected=$expected_backend
     else
-      container=frontend expected=$expected_frontend
+      service=$(ops_frontend_service) expected=$expected_frontend
     fi
     [[ -n "$expected" ]] || continue
     running=$(ops_running_image "$service" "$container") || running=""
     if [[ "$running" != "$expected" ]]; then
       aws ecs describe-services --cluster "$OPS_CLUSTER" --services "$service" \
         --query 'services[0].events[:8].[createdAt, message]' --output text >&2 || true
-      ops_die "ECS rolled the release back: $service runs $running, not $expected. Terraform still names the new release, so before any other apply run scripts/rollback.sh (RUNBOOK.md, \"Rolling back a deploy\")"
+      ops_die "ECS rolled the release back: $service's $container runs $running, not $expected. Terraform still names the new release, so before any other apply run scripts/rollback.sh (RUNBOOK.md, \"Rolling back a deploy\")"
     fi
   done
   ops_wait_healthy

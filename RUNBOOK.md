@@ -142,9 +142,10 @@ By hand (`pitr-restore.sh stop`):
 export AWS_PAGER=""
 
 # 1. STOP WRITES. Workers submitting into a database about to be replaced have
-#    their results silently discarded. The backend's -down alarm fires ten
-#    minutes later, and clears when it is back: expected here. (The frontend's
-#    service runs on: pages load, the API answers 503.)
+#    their results silently discarded. The -backend-down and -frontend-down
+#    alarms fire ten minutes later, and clear when it is back: expected here.
+#    (The pages go too: Nginx is the same task's other container, so the
+#    load balancer answers 503 for the whole site.)
 aws ecs update-service --cluster "$CLUSTER" --service birdtest --desired-count 0 --region "$REGION"
 
 # 2. Pick the restore point: the latest possible instant before the damage.
@@ -1990,19 +1991,62 @@ not roll back past the release that added archiving; fix forward.
 
 ---
 
+## Serving another site from the load balancer
+
+birdtest's load balancer can serve another site in the account -- a guest,
+such as acrodont -- so that the guest pays for no load balancer of its own
+(`infra/shared_alb.tf` says how, and what a guest inherits: the 300 s idle
+timeout, invalid header fields passed through, http redirected for every host,
+a 404 for a host no rule names). Its tasks stay in its own VPC; this stack
+peers the two and routes to it, and the guest's stack registers its tasks in a
+target group in this VPC, across the peering.
+
+1. Name the guest's VPC here, from the guest's stack
+   (`aws ec2 describe-vpcs --filters Name=tag:Name,Values=acrodont`):
+
+   ```bash
+   scripts/deploy.sh --set 'alb_guests={acrodont={vpc_id="vpc-...",cidr_block="10.40.0.0/16"}}'
+   ```
+
+   The plan adds the peering, accepted, and a route in the public route
+   table; nothing of birdtest's changes.
+2. Give the guest this stack's outputs, which its stack reads as one variable
+   (acrodont: `shared_alb`, its runbook's "Moving to the shared load
+   balancer"):
+
+   ```bash
+   terraform -chdir=infra output -json | jq -c '{
+     https_listener_arn: .alb_https_listener_arn.value,
+     http_listener_arn: .alb_http_listener_arn.value,
+     security_group_id: .alb_security_group_id.value,
+     vpc_id: .vpc_id.value, vpc_cidr: .vpc_cidr.value,
+     peering_connection_id: .alb_guest_peering_connection_ids.value.acrodont,
+     dns_name: .alb_dns_name.value, zone_id: .alb_zone_id.value}'
+   ```
+
+   The guest's own rules sit at priority 1000 and up; birdtest's are under
+   1000 and name `public_url`'s host, so neither can take the other's traffic.
+3. Before removing a guest from `alb_guests`, move its DNS elsewhere and
+   remove its rules, target group and certificate from its own stack: the
+   apply deletes the peering its tasks are reached through.
+
+The `-api-5xx` alarm counts the load balancer's own 5xx answers, a guest's
+among them (the metric has no target group); `-backend-down` and
+`-frontend-down` are birdtest's target groups alone.
+
 ## Rolling back a deploy
 
 A release that misbehaves goes back to the previous release's images. The
 backend starts against a schema a newer release migrated (it ignores
 migrations it does not know), and migrations after release are additive
 (README, "After a schema change"), so the previous image runs on it. The
-backend and the frontend are two services, each with its own image, and a
-release may have moved either or both (`scripts/deploy.sh` deploys only what
-the commit changed): a release is a backend tag and a frontend tag, which can
-differ. The backend's service keeps no healthy task through a deploy, so the
-API is down from the moment the bad task stops until the old one is healthy,
-and `-backend-down` may fire and clear; the frontend's rolls, so putting back
-the frontend alone has no gap. Keep each release's image tags (in its release
+backend and the frontend are two containers of one service's task, each
+with its own image, and a release may have moved either or both
+(`scripts/deploy.sh` deploys only what the commit changed): a release is a
+backend tag and a frontend tag, which can differ. The service keeps no
+healthy task through a deploy, so the site -- API and pages -- is down from
+the moment the bad task stops until the old one is healthy, and `-backend-down`
+and `-frontend-down` may fire and clear, whichever image is put back. Keep each release's image tags (in its release
 notes, say): `prod.tfvars` holds only the current ones. `scripts/deploy.sh`
 writes them, before and after, to `~/birdtest-releases.log`, and
 
@@ -2018,10 +2062,10 @@ back, refuses a target backend whose migrations differ from the live one's
 unless `--reset-db` (a rollback across an edit to an applied migration needs a
 database reset; since 2026-10-13 schema changes are new, additive migrations,
 which the previous image runs on unchanged), then plans, applies,
-uploads `prod.tfvars` and waits for both services and target groups. `--to
+uploads `prod.tfvars` and waits for both containers and target groups. `--to
 <tag>` names the release outright.
 
-**ECS may have rolled back already.** Each service has a deployment circuit
+**ECS may have rolled back already.** The service has a deployment circuit
 breaker (`infra/ecs.tf`): a release whose task fails to start three times --
 a configuration the backend refuses, its MAGPIE below `min_magpie_version`, a
 failed migration, an Nginx that does not start -- is abandoned, and ECS
@@ -2046,7 +2090,7 @@ the release that actually ran is the previous one. To tell, by hand:
 ```bash
 export AWS_PAGER=""   # no pager: one would swallow the rest of a paste
 NAME=birdtest   # birdtest-dr for §5's copy
-for SERVICE in "$NAME" "$NAME-frontend"; do
+for SERVICE in "$NAME"; do   # and "$NAME-frontend" on a stack from before December 2026
   echo "== $SERVICE"
   aws ecs describe-services --region "$REGION" --cluster "$NAME" --services "$SERVICE" \
     --query 'services[0].deployments[].[status,rolloutState,taskDefinition]' --output text
@@ -2071,7 +2115,7 @@ deployment, which has nothing to go back to: those keep retrying until fixed.
 2. Put the previous tags back in `prod.tfvars`: `backend_image` and
    `derived_builder_image` together (the builder must carry the backend's
    MAGPIE), and `frontend_image` -- each at the tag the previous release ran,
-   which for the two services may differ (the release log's lines say). If
+   which for the two containers may differ (the release log's lines say). If
    the release raised `min_magpie_version`, put the
    previous value back too, since the backend refuses to start when its own
    MAGPIE is below the floor. That readmits the builds the raise kept out.
@@ -2121,9 +2165,10 @@ backups bucket and its DR replica, how many dumps, object versions and delete
 markers `pg/` holds; then asks for the site's hostname, in a prompt that names
 both buckets and the dump count. Then:
 
-1. The backend's service is stopped. The frontend's runs on: pages load and
-   the API answers 503, and `birdtest-backend-down` mails ten minutes in and
-   clears once the backend is back.
+1. The service is stopped, and with it the pages (Nginx is its task's other
+   container): the load balancer answers 503 for the whole site, and
+   `birdtest-backend-down` and `birdtest-frontend-down` mail ten minutes in
+   and clear once the service is back.
 2. The database role's other sessions are ended (a derived-data build, or the
    03:00 backup, which then mails a failure) and the public schema is dropped
    and made again, through the ops task. `audit_log` and the `backups` table go

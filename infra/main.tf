@@ -99,6 +99,16 @@ resource "aws_route_table" "public" {
     cidr_block = "0.0.0.0/0"
     gateway_id = aws_internet_gateway.main.id
   }
+  # The load balancer's way to each guest site's tasks (shared_alb.tf). Inline,
+  # not aws_route resources: a table with inline routes treats any route it
+  # does not declare as drift, and the next apply would delete it.
+  dynamic "route" {
+    for_each = var.alb_guests
+    content {
+      cidr_block                = route.value.cidr_block
+      vpc_peering_connection_id = aws_vpc_peering_connection.guest[route.key].id
+    }
+  }
   tags = local.tags
 }
 

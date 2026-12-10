@@ -85,9 +85,13 @@ else
   fail "$name-backup-failed did not fire within ten minutes (TriggeredRules is 0)"
 fi
 
-# 3. The deploy-failed rule against a failed deployment of each live service.
+# 3. The deploy-failed rule against a failed deployment of each live service:
+# the service, and the frontend's own on a stack applied before the frontend
+# moved into the service's task.
 pattern=$(aws events describe-rule --name "$name-deploy-failed" --query EventPattern --output text)
-for svc in "$OPS_SERVICE" "$OPS_FRONTEND_SERVICE"; do
+live_services=("$OPS_SERVICE")
+if ops_service_active "$OPS_FRONTEND_SERVICE"; then live_services+=("$OPS_FRONTEND_SERVICE"); fi
+for svc in "${live_services[@]}"; do
   service=$(aws ecs describe-services --cluster "$OPS_CLUSTER" --services "$svc" \
     --query 'services[0].serviceArn' --output text)
   match=$(aws events test-event-pattern --event-pattern "$pattern" \

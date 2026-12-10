@@ -442,7 +442,7 @@ run "a_sender_at_a_lookalike_domain_is_refused" {
 # A circuit-breaker rollback mails the alerts topic. The services' ARNs in the
 # pattern and the delivery itself need a real account (TESTING.md); what plans
 # is that the rule exists, matches the failed deployment and only that, on the
-# two services, and has a target. That the target is the alerts topic is not
+# service, and has a target. That the target is the alerts topic is not
 # checked: a mock topic's ARN is unknown at plan on CI's Terraform.
 run "a_failed_deploy_is_alerted" {
   command = plan
@@ -455,8 +455,8 @@ run "a_failed_deploy_is_alerted" {
     error_message = "The deploy-failed rule must match only a failed deployment."
   }
   assert {
-    condition     = length(local.deploy_failed_pattern.resources) == 2
-    error_message = "The deploy-failed rule must name the backend's service and the frontend's."
+    condition     = length(local.deploy_failed_pattern.resources) == 1
+    error_message = "The deploy-failed rule must name the service."
   }
   assert {
     condition     = aws_cloudwatch_event_target.deploy_failed.rule == "birdtest-deploy-failed"
@@ -464,43 +464,98 @@ run "a_failed_deploy_is_alerted" {
   }
 }
 
-# --- S-TF-4: the split services -----------------------------------------------
+# --- S-TF-4: one service, two containers ---------------------------------------
 
-# The backend's service stops its one task before starting the next (the
-# single-instance rule); the frontend's rolls, so a frontend release has no
-# gap. Each serves its own target group, and the backend no longer carries the
-# frontend's.
-run "the_backend_stops_first_and_the_frontend_rolls" {
+# The service stops its one task before starting the next (the single-instance
+# rule). Its task runs the backend and the frontend's Nginx, each behind its
+# own target group, and there is no frontend service of its own any more.
+run "one_service_runs_both_containers_and_stops_first" {
   command = plan
   assert {
     condition = (
       aws_ecs_service.backend.deployment_minimum_healthy_percent == 0 &&
       aws_ecs_service.backend.deployment_maximum_percent == 100
     )
-    error_message = "The backend's service must stop its task before starting the next (0%/100%)."
+    error_message = "The service must stop its task before starting the next (0%/100%)."
+  }
+  # Which target groups the service registers with is not known at plan here:
+  # two elements of a set holding the mock target groups' unknown ARNs might
+  # be one, so even the set's size is unknown. The containers and their ports
+  # are pinned below; the registration is checked by the deploy's wait for
+  # both target groups (scripts/lib/ops.sh, ops_wait_healthy).
+  assert {
+    condition = (
+      [for c in jsondecode(aws_ecs_task_definition.backend.container_definitions) : c.name] == ["backend", "frontend"] &&
+      [for c in jsondecode(aws_ecs_task_definition.backend.container_definitions) : c.image] == [var.backend_image, var.frontend_image] &&
+      [for c in jsondecode(aws_ecs_task_definition.backend.container_definitions) : c.portMappings[0].containerPort] == [8080, 80]
+    )
+    error_message = "The task definition must run backend_image on 8080 and frontend_image on 80, as containers backend and frontend."
+  }
+  assert {
+    condition     = aws_ecs_task_definition.backend.memory == "1024"
+    error_message = "The task's memory must default to 1024 MiB."
+  }
+}
+
+# --- S-TF-5: the shared load balancer ---------------------------------------
+
+# birdtest's rules name its host, so a guest's host reaches only the guest's
+# rules; a host no rule names is answered 404, not with birdtest's pages.
+run "birdtest_rules_name_its_host_and_others_get_404" {
+  command = plan
+  assert {
+    condition = (
+      one(aws_lb_listener.https.default_action).type == "fixed-response" &&
+      one(one(aws_lb_listener.https.default_action).fixed_response).status_code == "404"
+    )
+    error_message = "The https listener must answer a host no rule names with 404."
+  }
+  assert {
+    condition = alltrue([for r in [aws_lb_listener_rule.api, aws_lb_listener_rule.pages, aws_lb_listener_rule.http_api_refused] :
+      flatten([for c in r.condition : [for h in c.host_header : tolist(h.values)]]) == ["birdtest.org"]
+    ])
+    error_message = "Each of birdtest's listener rules must name birdtest's host (public_url's)."
+  }
+  assert {
+    condition     = aws_lb_listener_rule.api.priority < 1000 && aws_lb_listener_rule.pages.priority < 1000
+    error_message = "birdtest's rules must stay under priority 1000, where guests' begin."
+  }
+  assert {
+    condition     = length(aws_vpc_peering_connection.guest) == 0
+    error_message = "No guest, no peering."
+  }
+}
+
+run "a_guest_is_peered_and_routed" {
+  command = plan
+  variables {
+    alb_guests = { acrodont = { vpc_id = "vpc-0123456789abcdef0", cidr_block = "10.40.0.0/16" } }
   }
   assert {
     condition = (
-      aws_ecs_service.frontend.deployment_minimum_healthy_percent == 100 &&
-      aws_ecs_service.frontend.deployment_maximum_percent == 200
+      aws_vpc_peering_connection.guest["acrodont"].peer_vpc_id == "vpc-0123456789abcdef0" &&
+      aws_vpc_peering_connection.guest["acrodont"].auto_accept
     )
-    error_message = "The frontend's service must roll (100%/200%)."
+    error_message = "A guest's VPC must be peered, and the peering accepted."
   }
   assert {
-    condition = (
-      length(aws_ecs_service.backend.load_balancer) == 1 &&
-      one(aws_ecs_service.backend.load_balancer).container_name == "backend" &&
-      length(aws_ecs_service.frontend.load_balancer) == 1 &&
-      one(aws_ecs_service.frontend.load_balancer).container_name == "frontend"
-    )
-    error_message = "Each service must serve its own container's target group, and only that."
+    condition     = contains([for r in aws_route_table.public.route : r.cidr_block], "10.40.0.0/16")
+    error_message = "The load balancer's subnets must route to the guest's CIDR."
   }
-  assert {
-    condition     = [for c in jsondecode(aws_ecs_task_definition.backend.container_definitions) : c.name] == ["backend"]
-    error_message = "The backend's task definition must hold the backend alone."
+}
+
+run "a_guest_without_a_vpc_is_refused" {
+  command = plan
+  variables {
+    alb_guests = { acrodont = { vpc_id = "", cidr_block = "10.40.0.0/16" } }
   }
-  assert {
-    condition     = [for c in jsondecode(aws_ecs_task_definition.frontend.container_definitions) : c.image] == [var.frontend_image]
-    error_message = "The frontend's task definition must run frontend_image, alone."
+  expect_failures = [var.alb_guests]
+}
+
+run "a_guest_on_this_stacks_cidr_is_refused" {
+  command = plan
+  variables {
+    alb_guests = { acrodont = { vpc_id = "vpc-0123456789abcdef0", cidr_block = "10.20.0.0/16" } }
   }
+  expect_failures = [var.alb_guests]
 }
