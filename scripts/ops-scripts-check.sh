@@ -187,7 +187,7 @@ pg_left() { jq '[.[] | select(.Key | startswith("pg/"))] | length' "$1"; }
 fresh() {
   local live=$1 lb lf; shift
   lb=${live%%/*} lf=${live#*/}
-  rm -rf "$FAKE_DIR"/{calls.log,ecr,runtask,rds,ssm,tfstate_db,s3v,frontend_service_made} "$R"/infra/prod.tfvars* "$WORK/answers"
+  rm -rf "$FAKE_DIR"/{calls.log,ecr,runtask,rds,ssm,tfstate_db,s3v,frontend_merged} "$R"/infra/prod.tfvars* "$WORK/answers"
   mkdir -p "$FAKE_DIR/ecr" "$(dirname "$S3_TFVARS")"
   dumps_world
   tfvars_with "$lb" "$lf" > "$S3_TFVARS"
@@ -409,13 +409,21 @@ grep -q "rollback.sh first" "$WORK/out" || fail "the refusal does not send to ro
 fresh "$A" "$B"
 answers y
 if FAKE_ROLLBACK=frontend run deploy.sh; then fail "a frontend deploy ECS rolled back passed"; fi
-grep -q "birdtest-frontend runs $REGISTRY/birdtest-frontend:$A, not $REGISTRY/birdtest-frontend:$B" "$WORK/out" \
+grep -q "birdtest's frontend runs $REGISTRY/birdtest-frontend:$A, not $REGISTRY/birdtest-frontend:$B" "$WORK/out" \
   || fail "the frontend's rollback is not reported"
-# A stack from before the split, with no frontend service yet: nothing to compare.
+# A stack applied before the frontend moved into the service's task: its
+# running image is read from its own service, and the deploy that applies the
+# move waits on that service, which the apply destroys.
+fresh "$A" "$B"
+printf '%s' "$REGISTRY/birdtest-frontend:0123456789ab" > "$FAKE_DIR/running_frontend_image"
+if FAKE_SPLIT_FRONTEND=1 run deploy.sh; then fail "deploy.sh deployed over a split stack's rolled-back frontend"; fi
+grep -q "rollback.sh first" "$WORK/out" || fail "a split stack's frontend image was not read from its own service"
 fresh "$A" "$B"
 answers y
-FAKE_NO_FRONTEND_SERVICE=1 run deploy.sh || fail "deploy.sh failed on a stack with no frontend service yet"
-pass "deploy.sh: a circuit-breaker rollback of either service is refused or reported; a stack without the frontend's service deploys"
+FAKE_SPLIT_FRONTEND=1 run deploy.sh || fail "deploy.sh failed on a stack whose frontend still has its own service"
+called "aws ecs describe-services --cluster birdtest --services birdtest-frontend" \
+  || fail "deploy.sh did not look at the frontend's own service on a split stack"
+pass "deploy.sh: a circuit-breaker rollback of either container is refused or reported; a stack whose frontend has its own service deploys"
 
 fresh "$A" "$B"
 answers y

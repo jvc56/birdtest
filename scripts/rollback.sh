@@ -26,7 +26,8 @@
 # A target backend whose migrations differ from the live backend's cannot
 # start on this database (until launch 0001 is edited in place): that is
 # refused unless --reset-db, which empties the database as scripts/deploy.sh
-# --reset-db does. A rollback of the frontend alone never stops the backend.
+# --reset-db does. The frontend runs in the backend's task (infra/ecs.tf), so
+# a rollback of either restarts both.
 # Then the plan gate, apply, upload, release log and health wait, as
 # deploy.sh. Nothing is built: the images must be in ECR.
 #
@@ -80,7 +81,15 @@ if [[ -n "$broken_backend$broken_frontend" ]]; then
   ecs_pair="${broken_backend:-$state_backend} ${broken_frontend:-$state_frontend}"
   ops_say "ECS runs $(describe "${broken_backend:-$state_backend}" "${broken_frontend:-$state_frontend}"), but prod.tfvars (and Terraform) name $(describe "$state_backend" "$state_frontend"):"
   ops_say "ECS's circuit breaker rolled the release back. Recent events:"
-  for svc in ${broken_backend:+"$OPS_SERVICE"} ${broken_frontend:+"$OPS_FRONTEND_SERVICE"}; do
+  # The service each rolled-back container runs in, once: both are the
+  # service's since the frontend moved into its task.
+  services=()
+  [[ -z "$broken_backend" ]] || services+=("$OPS_SERVICE")
+  if [[ -n "$broken_frontend" ]]; then
+    frontend_service=$(ops_frontend_service)
+    [[ " ${services[*]+${services[*]}} " == *" $frontend_service "* ]] || services+=("$frontend_service")
+  fi
+  for svc in "${services[@]}"; do
     aws ecs describe-services --cluster "$OPS_CLUSTER" --services "$svc" \
       --query 'services[0].events[:6].[createdAt, message]' --output text >&2 || true
   done

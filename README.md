@@ -980,17 +980,18 @@ docker build --pull --platform linux/amd64 frontend -t $REGISTRY/birdtest-fronte
 docker push ...   # all three, then apply with backend_image, derived_builder_image, frontend_image
 ```
 
-The backend and the frontend are two ECS services with a task definition
-each (`infra/ecs.tf`), and each image variable is its own: a release may move
+The backend and the frontend are two containers of one ECS service's task
+(`infra/ecs.tf`), and each image variable is its own: a release may move
 `frontend_image` alone, or `backend_image` and `derived_builder_image`
 together (Terraform refuses the builder at another tag than the backend: it is
-the backend image with another entrypoint). The frontend's service rolls --
-the new Nginx task serves before the old one drains, so a frontend release has
-no gap -- while the backend's stops its single task before starting the next
-(the single-instance rule, `desired_count`), a minute or two with the API
-answering 503 while the pages still load. `scripts/deploy.sh` rebuilds and
-moves only what the commit changed since each service's live image (below,
-"Operator scripts"). The load balancer sends `/api/*` and `/health` to the
+the backend image with another entrypoint). Either one moving replaces the
+task, which stops before the next starts (the single-instance rule,
+`desired_count`): a minute or two with nothing answering, pages included.
+They were two services, so that a page change never stopped the backend,
+until December 2026, when the frontend's own task and address went for their
+cost (about $12.60 a month). `scripts/deploy.sh` rebuilds and moves only what
+the commit changed since each container's live image (below, "Operator
+scripts"). The load balancer sends `/api/*` and `/health` to the
 backend's target group and every other path to the frontend's, so in
 production Nginx never proxies to the backend; its `BACKEND_UPSTREAM` there is
 a placeholder.
@@ -1049,12 +1050,13 @@ its `FailedInvocations` 0. (RUNBOOK §5 runs the same checks with `SUFFIX=-dr`.)
 A deploy the circuit breaker rolls back mails the same topic, through the
 `birdtest$SUFFIX-deploy-failed` rule. ECS's deployment events cannot be sent by
 hand (`aws.ecs` is AWS's own source), so check instead that the rule's pattern
-matches a failed deployment of each live service, the backend's and the
-frontend's; delivery is the backup mail's, through the same topic and policy:
+matches a failed deployment of the service (and of `-frontend` on a stack
+applied before the frontend moved into its task); delivery is the backup
+mail's, through the same topic and policy:
 
 ```bash
 export AWS_PAGER=""
-for NAME in "birdtest$SUFFIX" "birdtest$SUFFIX-frontend"; do
+for NAME in "birdtest$SUFFIX"; do   # and "birdtest$SUFFIX-frontend" on a stack from before December 2026
   SERVICE=$(aws ecs describe-services --region "$REGION" --cluster "$(tfout cluster_name)" \
     --services "$NAME" --query 'services[0].serviceArn' --output text)
   aws events test-event-pattern --region "$REGION" \
@@ -1156,7 +1158,7 @@ Session Manager plugin for ECS Exec), `terraform`, `jq`, `git`, `gh`,
 
 | Script | Does |
 | --- | --- |
-| `deploy.sh [--all] [--reset-db] [--set KEY=VALUE]` | Deploys the checked-out commit of main, only what it changed: a clean tree, CI green for it (`gh`); then, from the image each service runs (its tag is a commit), `git diff` to HEAD by path -- `frontend/` deploys the frontend; `backend/`, `docker/` (the MAGPIE pin), `Cargo.*` and `.dockerignore` the backend and the derived-data builder with it; `infra/` (and the scripts its task definitions read) a plan; anything else nothing, and it says so. `--all` deploys both. For the backend, the MAGPIE pin on `main` (`MAGPIE_DIR`, default `~/MAGPIE`). Builds and pushes the images ECR lacks (`linux/amd64`, `CARGO_BUILD_JOBS=2`, `MAKE_JOBS=3`), retags those services in `prod.tfvars`, plans, applies, uploads, waits for both services and target groups. A frontend release never stops the backend. Refuses a backend whose migrations the live backend applied changed (an edit to an applied migration; since 2026-10-13 a schema change is a new numbered one, which this never refuses) unless `--reset-db`, and a service ECS's circuit breaker rolled back until `rollback.sh` has run. |
+| `deploy.sh [--all] [--reset-db] [--set KEY=VALUE]` | Deploys the checked-out commit of main, only what it changed: a clean tree, CI green for it (`gh`); then, from the image each container runs (its tag is a commit), `git diff` to HEAD by path -- `frontend/` deploys the frontend; `backend/`, `docker/` (the MAGPIE pin), `Cargo.*` and `.dockerignore` the backend and the derived-data builder with it; `infra/` (and the scripts its task definitions read) a plan; anything else nothing, and it says so. `--all` deploys both. For the backend, the MAGPIE pin on `main` (`MAGPIE_DIR`, default `~/MAGPIE`). Builds and pushes the images ECR lacks (`linux/amd64`, `CARGO_BUILD_JOBS=2`, `MAKE_JOBS=3`), retags those images in `prod.tfvars`, plans, applies, uploads, waits for both containers and target groups. Every release has the task's gap, a frontend one too (`infra/ecs.tf`). Refuses a backend whose migrations the live backend applied changed (an edit to an applied migration; since 2026-10-13 a schema change is a new numbered one, which this never refuses) unless `--reset-db`, and a release ECS's circuit breaker rolled back until `rollback.sh` has run. |
 | `reset-prod-db.sh [--no-start]` | RUNBOOK "Resetting the production database": empties it (the hostname typed, in a prompt that names both backup buckets and their dump count): the backend's service stopped, the schema dropped and made again, every version under `pg/` in the backups bucket and its DR replica deleted, the backend started so it applies `0001`. RDS's automated backups are left to expire (7 days, `db_backup_retention_days`). Then: register, `confirm-user.sh --admin`, import the input data. `deploy.sh --reset-db` does the same once its plan is approved and before the new task starts. |
 | `rollback.sh [--to TAG] [--reset-db]` | RUNBOOK "Rolling back a deploy": the previous release from the log (its backend and frontend images, which may be at different tags), or what a circuit breaker went back to. |
 | `set-setting.sh KEY=VALUE...` | Changes `prod.tfvars` values (e.g. `mail_max_per_second=14`) and applies them. The task time limit is not Terraform's, nor the site's: each job has its own, set when it is created and changed on its admin page, and a change takes effect at the job's next claim. |

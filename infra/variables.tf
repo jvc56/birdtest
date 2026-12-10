@@ -377,8 +377,15 @@ variable "task_cpu" {
 }
 
 variable "task_memory" {
-  type    = number
-  default = 2048
+  description = <<-EOT
+    The service's task memory in MiB, which the backend and the frontend's
+    Nginx share (ecs.tf). 1024: the backend's peak over the first week of
+    December 2026 was about 300 MiB, 15% of the 2048 it had, and Nginx serving
+    static files takes a few MiB. Raise it before a change that holds more in
+    memory -- a sustained MemoryUtilization over 80% is the sign.
+  EOT
+  type        = number
+  default     = 1024
 
   validation {
     # Fargate's CPU and memory pairs: refused otherwise only by
@@ -420,6 +427,34 @@ variable "desired_count" {
   validation {
     condition     = var.desired_count >= 0 && var.desired_count <= 1
     error_message = "birdtest runs as a single instance; see the variable description."
+  }
+}
+
+variable "alb_guests" {
+  description = <<-EOT
+    Other sites served by this stack's load balancer (shared_alb.tf), by name:
+    each guest's VPC, peered with this one, and that VPC's CIDR block, routed
+    from the load balancer's subnets. The guest's own stack makes its target
+    group, listener rules (priority 1000 and up), certificate and route back.
+    Removing a guest deletes its peering, so the guest's own load balancer (or
+    another way in) must serve it first.
+  EOT
+  type = map(object({
+    vpc_id     = string
+    cidr_block = string
+  }))
+  default = {}
+
+  validation {
+    condition = alltrue([for g in values(var.alb_guests) :
+      can(regex("^vpc-[0-9a-f]+$", g.vpc_id)) && can(cidrhost(g.cidr_block, 0))
+    ])
+    error_message = "Each alb_guests entry needs a vpc_id (vpc-...) and a cidr_block (e.g. 10.40.0.0/16)."
+  }
+
+  validation {
+    condition     = alltrue([for g in values(var.alb_guests) : g.cidr_block != var.vpc_cidr])
+    error_message = "A guest's cidr_block must not be this stack's vpc_cidr: peered VPCs cannot overlap."
   }
 }
 
