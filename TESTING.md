@@ -4842,7 +4842,7 @@ run that breaks one variable expects only that one.
   the single-instance rule (KL-82). Broken on purpose, each side shows: with
   the count's bound at two, `two_tasks_are_refused` fails; with a certificate
   regex that no real ARN matches, the good plan fails. *(Covered:
-  `infra/tests/variables.tftest.hcl`, 58 runs with `S-TF-2`'s, `S-TF-3`'s and `S-TF-4`'s.)*
+  `infra/tests/variables.tftest.hcl`, 62 runs with `S-TF-2`'s to `S-TF-5`'s.)*
   (Thirty-third audit, pass 1: a validation was first evaluated by a real plan,
   since `terraform validate` evaluates none. Pass 2 added the MAGPIE floor, the
   one value the backend refuses at startup that the plan let through.)
@@ -4860,25 +4860,35 @@ run that breaks one variable expects only that one.
   task at start.)
 - `S-TF-3` A deployment the circuit breaker rolls back mails the alerts topic:
   the `-deploy-failed` rule matches `aws.ecs`'s "ECS Deployment State Change"
-  with `eventName` `SERVICE_DEPLOYMENT_FAILED` only, on two resources (the
-  backend's service and the frontend's), and has a target. That the target is
-  the alerts topic (a mock's ARN is unknown at plan on CI's Terraform 1.9.8),
-  that the resources are the two services' ARNs, and that the mail arrives,
-  are known only at apply (below; README's "Check that the alarms reach you"
-  checks the pattern against each live service).
+  with `eventName` `SERVICE_DEPLOYMENT_FAILED` only, on one resource (the
+  service), and has a target. That the target is the alerts topic (a mock's
+  ARN is unknown at plan on CI's Terraform 1.9.8), that the resource is the
+  service's ARN, and that the mail arrives, are known only at apply (below;
+  README's "Check that the alarms reach you" checks the pattern against the
+  live service).
   *(Covered:
   `infra/tests/variables.tftest.hcl`, `a_failed_deploy_is_alerted`.)*
   (Thirty-third audit, pass 2: a rollback was silent, and the next apply
   redeployed the release it abandoned.)
-- `S-TF-4` The split services: the backend's stops its one task before
-  starting the next (minimum 0%, maximum 100%: the single-instance rule) and
-  the frontend's rolls (100%, 200%), each serves only its own container's
-  target group, and each task definition holds its own container alone, the
-  frontend's running `frontend_image`. *(Covered:
-  `infra/tests/variables.tftest.hcl`,
-  `the_backend_stops_first_and_the_frontend_rolls`.)* (October 2026: a page
-  change stopped the backend, because the two shared one task with minimum
-  0%.)
+- `S-TF-4` One service, two containers: the service stops its one task
+  before starting the next (minimum 0%, maximum 100%: the single-instance
+  rule), and its task definition runs `backend_image` on 8080 and
+  `frontend_image` on 80, as containers `backend` and `frontend`, in 1024 MiB
+  by default. Which target group each container registers with is not known
+  at plan under mocks (a set of unknown ARNs); the deploy's wait for both
+  target groups checks it. *(Covered: `infra/tests/variables.tftest.hcl`,
+  `one_service_runs_both_containers_and_stops_first`.)* (October 2026 split
+  the two so a page change never stopped the backend; December 2026 put them
+  back in one task for the frontend's task's cost.)
+- `S-TF-5` The shared load balancer (`infra/shared_alb.tf`): birdtest's
+  listener rules each name its host (public_url's) and sit under priority
+  1000, where guests' begin, and a host no rule names is answered 404; a guest
+  in `alb_guests` gets a peering to its VPC, accepted, and a route to its CIDR
+  from the load balancer's subnets; a guest with no VPC, or on this stack's
+  own CIDR, is refused. *(Covered: `infra/tests/variables.tftest.hcl`,
+  `birdtest_rules_name_its_host_and_others_get_404`,
+  `a_guest_is_peered_and_routed`, `a_guest_without_a_vpc_is_refused`,
+  `a_guest_on_this_stacks_cidr_is_refused`.)*
 
 ---
 
@@ -4903,8 +4913,9 @@ validate`, by the variable validations' plans ([Terraform](#terraform)), and by
 applying it. Asserting what the plan builds tests the plan, not the
 deployment, and the failure mode that matters — an apply that breaks
 production — is not reachable from a test suite. `S-TF-3` reads the one
-alert rule whose pattern the plan knows, and `S-TF-4` the two services'
-deployment settings, which decide whether a deploy has a gap; that EventBridge delivers ECS's
+alert rule whose pattern the plan knows, `S-TF-4` the service's deployment
+settings and containers, and `S-TF-5` the shared load balancer's host rules
+and peering; that EventBridge delivers ECS's
 deployment event to the topic, and the service ARN in its pattern, need a real
 account (a mock apply fails on the random ARNs the mocks make).
 Backup *restores* are covered by the monthly drill, which is the real check.

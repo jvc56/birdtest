@@ -1,6 +1,43 @@
 output "alb_dns_name" {
-  description = "Public hostname for the service. Point the site's DNS record here."
+  description = "Public hostname for the service. Point the site's DNS record here (an alias, with alb_zone_id), and each guest's (shared_alb.tf)."
   value       = aws_lb.main.dns_name
+}
+
+# What a guest's stack reads to attach itself to the load balancer
+# (shared_alb.tf).
+output "alb_zone_id" {
+  description = "The load balancer's Route 53 zone, for an alias record."
+  value       = aws_lb.main.zone_id
+}
+
+output "alb_https_listener_arn" {
+  description = "For a guest's listener rules (priority 1000 and up) and its aws_lb_listener_certificate."
+  value       = aws_lb_listener.https.arn
+}
+
+output "alb_http_listener_arn" {
+  description = "Plain http redirects every host to https; a guest adds a rule here only to redirect elsewhere (e.g. www)."
+  value       = aws_lb_listener.http.arn
+}
+
+output "alb_security_group_id" {
+  description = "The load balancer's group, which a guest's tasks admit."
+  value       = aws_security_group.alb.id
+}
+
+output "vpc_id" {
+  description = "A guest's target group's VPC (its targets are addresses across the peering)."
+  value       = aws_vpc.main.id
+}
+
+output "vpc_cidr" {
+  description = "What a guest routes over the peering, back to the load balancer."
+  value       = aws_vpc.main.cidr_block
+}
+
+output "alb_guest_peering_connection_ids" {
+  description = "Each guest's peering connection, by alb_guests' name, for its route back."
+  value       = { for k, p in aws_vpc_peering_connection.guest : k => p.id }
 }
 
 output "artifacts_bucket" {

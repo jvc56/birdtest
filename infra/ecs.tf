@@ -1,10 +1,17 @@
-# Two services, each with its own task definition: the Axum backend, a single
+# One service, whose task runs two containers: the Axum backend, a single
 # instance whose old task stops before the new one starts, and Nginx serving
-# the SvelteKit static build, which rolls without a gap. Split so that a
-# release that changes only the frontend never stops the backend
-# (scripts/deploy.sh rebuilds only the images whose sources changed, and each
-# service has its own image variable). The load balancer routes between them;
-# neither talks to the other.
+# the SvelteKit static build. The load balancer routes between them by path,
+# each container behind its own target group; neither talks to the other.
+#
+# They were two services from October to December 2026, so that a release
+# changing only the pages never stopped the backend, and pages kept loading
+# while a backend release replaced its task. The frontend's own Fargate task
+# and public address cost about $12.60 a month, for a site whose every page is
+# a client of the backend's API: pages that load while the API is down show
+# nothing but errors. So every release now has the gap the backend's always
+# had -- a minute or two (aws_ecs_service.backend says why it is there) --
+# and scripts/deploy.sh still rebuilds only the image whose sources changed
+# (each container keeps its own image variable).
 
 resource "aws_ecs_cluster" "main" {
   name = local.name
@@ -59,9 +66,16 @@ resource "aws_security_group" "alb" {
   tags = local.tags
 }
 
-# The backend's, and that of every one-off task that needs the database (the
+# The service's, and that of every one-off task that needs the database (the
 # backup, the ops task, the derived builder): the only group the database
-# admits (rds.tf).
+# admits (rds.tf). The load balancer reaches the backend on 8080 and the
+# frontend's Nginx on 80; the one-off tasks listen on neither.
+#
+# Nginx shares the backend's task, so its network and this group: a static
+# file server is now, in principle, a way to the database, where its own
+# group (until December 2026) kept it out. It serves files from its image and
+# proxies nothing in production (its BACKEND_UPSTREAM, below), so what it
+# exposes is Nginx itself.
 resource "aws_security_group" "service" {
   name        = "${local.name}-service"
   description = "ECS tasks; only the ALB may reach them"
@@ -73,23 +87,6 @@ resource "aws_security_group" "service" {
     protocol        = "tcp"
     security_groups = [aws_security_group.alb.id]
   }
-
-  egress {
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
-
-  tags = local.tags
-}
-
-# The frontend's own group, not the one above: a static file server is no way
-# into the database. Egress for the image pull and the log driver.
-resource "aws_security_group" "frontend" {
-  name        = "${local.name}-frontend"
-  description = "Frontend ECS tasks; only the ALB may reach them"
-  vpc_id      = aws_vpc.main.id
 
   ingress {
     from_port       = 80
@@ -120,7 +117,8 @@ resource "aws_lb" "main" {
   # instance. MAGPIE's own request timeout is 120s. SSE streams are unaffected:
   # they send keep-alives. Nginx's `keepalive_timeout`
   # (frontend/docker/default.conf.template) stays above this, or a pooled
-  # connection it closes first answers a page request 502 (F-NGINX-2).
+  # connection it closes first answers a page request 502 (F-NGINX-2) -- and
+  # so must every server a guest site puts behind it (shared_alb.tf).
   idle_timeout    = 300
   security_groups = [aws_security_group.alb.id]
   subnets         = aws_subnet.public[*].id
@@ -152,9 +150,8 @@ resource "aws_lb" "main" {
 # budget and the server's reclamation grace after a restart
 # (`scheduler::reclaim_lapsed`) are sized to ride out.
 #
-# The frontend's service rolls instead -- its new task serves before the old
-# one drains -- so its cadence is not a gap; it is set the same way to keep a
-# frontend deploy to a minute or two.
+# The frontend's target group is the same task's other container, so it has
+# the same gap and is set the same way.
 resource "aws_lb_target_group" "backend" {
   name        = "${local.name}-backend"
   port        = 8080
@@ -202,10 +199,11 @@ resource "aws_lb_target_group" "frontend" {
 # schema it refuses, a health check that never passes -- and the backend's
 # service keeps no healthy task through a deploy, so ten minutes, not one,
 # clears a deploy (migrations run inside the health check grace) without
-# paging. Only while the services are meant to run: at desired_count 0 (a
+# paging. Only while the service is meant to run: at desired_count 0 (a
 # first apply, RUNBOOK §5's first step) there is nothing to be healthy. One
-# alarm per service, each on its own target group; a database reset stops the
-# backend's alone, so only its alarm fires then.
+# alarm per container, each on its own target group: the backend's can fail
+# its checks (a migration, the database) while Nginx serves. A database reset
+# stops the whole task now, so both fire then.
 resource "aws_cloudwatch_metric_alarm" "no_healthy_targets" {
   for_each = var.desired_count > 0 ? {
     backend  = aws_lb_target_group.backend.arn_suffix
@@ -232,7 +230,8 @@ resource "aws_cloudwatch_metric_alarm" "no_healthy_targets" {
   tags               = local.tags
 }
 
-# Plain HTTP redirects pages (and refuses the API, below). The backend runs
+# Plain HTTP redirects pages (and refuses the API, below) -- every host's,
+# guests' too (shared_alb.tf), to the same host over https. The backend runs
 # with SECURE_COOKIES=true, and a browser discards a Secure cookie set over
 # http, so serving the app on port 80 would make signing in silently
 # impossible -- and would send session cookies and API keys in the clear if it
@@ -259,9 +258,16 @@ resource "aws_lb_listener" "http" {
 # with it). Refused here instead, so the first request fails and says why.
 # The app never calls the API over http -- its page is redirected -- though
 # someone opening a copied http://.../api/... link now reads the 426's text.
+# birdtest's host only: a guest's /api over http is redirected like the rest.
 resource "aws_lb_listener_rule" "http_api_refused" {
   listener_arn = aws_lb_listener.http.arn
   priority     = 1
+
+  condition {
+    host_header {
+      values = [local.site_host]
+    }
+  }
 
   condition {
     path_pattern {
@@ -279,6 +285,11 @@ resource "aws_lb_listener_rule" "http_api_refused" {
   }
 }
 
+# The listener's own certificate is birdtest's; a guest adds its own
+# (aws_lb_listener_certificate, in its stack) and the client's SNI picks one.
+# A host no rule names -- the load balancer's own DNS name, an address, a
+# stale record -- is answered 404 rather than with birdtest's pages, which
+# were the default while birdtest was the only site.
 resource "aws_lb_listener" "https" {
   load_balancer_arn = aws_lb.main.arn
   port              = 443
@@ -287,16 +298,21 @@ resource "aws_lb_listener" "https" {
   certificate_arn   = var.acm_certificate_arn
 
   default_action {
-    type             = "forward"
-    target_group_arn = aws_lb_target_group.frontend.arn
+    type = "fixed-response"
+    fixed_response {
+      content_type = "text/plain"
+      status_code  = "404"
+      message_body = "No site is served at this address."
+    }
   }
 }
 
-# Everything under /api (and the health check) goes to the backend; every other
-# path is the SPA, served by Nginx. The only rule on this listener, so nothing
-# can come before it: Nginx's own /api/ and /health locations, which do this
-# routing in compose, are never reached in production (BACKEND_UPSTREAM in the
-# frontend's task definition, below).
+# On birdtest's host, everything under /api (and the health check) goes to the
+# backend; every other path is the SPA, served by Nginx (the next rule). Rules
+# are evaluated by priority: these two are birdtest's, under 1000, and guests'
+# start at 1000 (shared_alb.tf). Nginx's own /api/ and /health locations, which
+# do this routing in compose, are never reached in production
+# (BACKEND_UPSTREAM in the task definition, below).
 resource "aws_lb_listener_rule" "api" {
   listener_arn = aws_lb_listener.https.arn
   priority     = 100
@@ -307,8 +323,30 @@ resource "aws_lb_listener_rule" "api" {
   }
 
   condition {
+    host_header {
+      values = [local.site_host]
+    }
+  }
+
+  condition {
     path_pattern {
       values = ["/api/*", "/health"]
+    }
+  }
+}
+
+resource "aws_lb_listener_rule" "pages" {
+  listener_arn = aws_lb_listener.https.arn
+  priority     = 200
+
+  action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.frontend.arn
+  }
+
+  condition {
+    host_header {
+      values = [local.site_host]
     }
   }
 }
@@ -480,6 +518,32 @@ resource "aws_ecs_task_definition" "backend" {
           "awslogs-stream-prefix" = "backend"
         }
       }
+    },
+    {
+      name         = "frontend"
+      image        = var.frontend_image
+      essential    = true
+      portMappings = [{ containerPort = 80, protocol = "tcp" }]
+      # Nothing here proxies to the backend: the load balancer sends /api/*
+      # and /health to the backend's target group before a request reaches
+      # Nginx (`aws_lb_listener_rule.api`). Nginx still loads the /api/
+      # location compose uses, and resolves its upstream as it loads: a name
+      # that resolves to nothing stops it starting, so this is an address,
+      # one where nothing listens -- a request that did arrive would be
+      # refused at once (502), not hang. Not the backend's 127.0.0.1:8080,
+      # though it is in the same task: a second way to the API, past the
+      # load balancer's rules, is one more thing to keep right.
+      environment = [
+        { name = "BACKEND_UPSTREAM", value = "127.0.0.1:1" },
+      ]
+      logConfiguration = {
+        logDriver = "awslogs"
+        options = {
+          "awslogs-group"         = aws_cloudwatch_log_group.main.name
+          "awslogs-region"        = var.region
+          "awslogs-stream-prefix" = "frontend"
+        }
+      }
     }
   ])
 
@@ -514,8 +578,9 @@ resource "aws_ecs_service" "backend" {
   # `http_client`), a restarted server reclaims no claim until it has been up
   # for the heartbeat timeout (`scheduler::reclaim_lapsed`), and the
   # dashboard's stream reconnects. The alternative is an invariant that
-  # silently does not hold exactly when the code changes. Pages keep loading
-  # through it: they are the frontend's service, which this does not touch.
+  # silently does not hold exactly when the code changes. Pages do not load
+  # through the gap either: Nginx is this task's other container (the top of
+  # this file says why).
   deployment_minimum_healthy_percent = 0
   deployment_maximum_percent         = 100
 
@@ -551,6 +616,12 @@ resource "aws_ecs_service" "backend" {
     target_group_arn = aws_lb_target_group.backend.arn
     container_name   = "backend"
     container_port   = 8080
+  }
+
+  load_balancer {
+    target_group_arn = aws_lb_target_group.frontend.arn
+    container_name   = "frontend"
+    container_port   = 80
   }
 
   depends_on = [aws_lb_listener.https]
@@ -596,89 +667,6 @@ resource "aws_cloudwatch_metric_alarm" "api_5xx" {
   tags                = local.tags
 }
 
-# Nginx and the static build, and nothing else: no secrets, no task role, no
-# database. A quarter of a vCPU serves static files with room to spare.
-resource "aws_ecs_task_definition" "frontend" {
-  family                   = "${local.name}-frontend"
-  requires_compatibilities = ["FARGATE"]
-  network_mode             = "awsvpc"
-  cpu                      = 256
-  memory                   = 512
-  execution_role_arn       = aws_iam_role.execution.arn
-
-  container_definitions = jsonencode([
-    {
-      name         = "frontend"
-      image        = var.frontend_image
-      essential    = true
-      portMappings = [{ containerPort = 80, protocol = "tcp" }]
-      # Nothing here proxies to the backend: the load balancer sends /api/*
-      # and /health to the backend's target group before a request reaches
-      # this task (`aws_lb_listener_rule.api`). Nginx still loads the /api/
-      # location compose uses, and resolves its upstream as it loads: a name
-      # that resolves to nothing stops it starting, so this is an address,
-      # one where nothing listens -- a request that did arrive would be
-      # refused at once (502), not hang.
-      environment = [
-        { name = "BACKEND_UPSTREAM", value = "127.0.0.1:1" },
-      ]
-      logConfiguration = {
-        logDriver = "awslogs"
-        options = {
-          "awslogs-group"         = aws_cloudwatch_log_group.main.name
-          "awslogs-region"        = var.region
-          "awslogs-stream-prefix" = "frontend"
-        }
-      }
-    }
-  ])
-
-  tags = local.tags
-}
-
-# Stateless, so ECS's ordinary rolling deploy: the new task starts and passes
-# its health checks before the old one drains, and pages never stop. One task,
-# as many as the backend: a second would keep pages up while a lone task is
-# replaced, but every page is a client of the backend's API, which has the
-# same single task and the same gap, so it would buy nothing a visitor could
-# use. The same `desired_count`: 0 while the stack is built, 1 after.
-resource "aws_ecs_service" "frontend" {
-  name            = "${local.name}-frontend"
-  cluster         = aws_ecs_cluster.main.id
-  task_definition = aws_ecs_task_definition.frontend.arn
-  desired_count   = var.desired_count
-  launch_type     = "FARGATE"
-
-  deployment_minimum_healthy_percent = 100
-  deployment_maximum_percent         = 200
-
-  # A release whose Nginx does not start never takes traffic (the old task
-  # serves on); after three failed launches ECS gives up on it and the alert
-  # below says so, as for the backend.
-  deployment_circuit_breaker {
-    enable   = true
-    rollback = true
-  }
-
-  # Nginx serves within seconds of starting; this only covers the image pull.
-  health_check_grace_period_seconds = 60
-
-  network_configuration {
-    subnets          = aws_subnet.public[*].id
-    security_groups  = [aws_security_group.frontend.id]
-    assign_public_ip = true
-  }
-
-  load_balancer {
-    target_group_arn = aws_lb_target_group.frontend.arn
-    container_name   = "frontend"
-    container_port   = 80
-  }
-
-  depends_on = [aws_lb_listener.https]
-  tags       = local.tags
-}
-
 # The circuit breaker's rollback, said out loud. Three failed launches usually
 # finish inside the `-down` alarms' ten minutes and the old revision is healthy
 # again, and `apply` has already returned, so without this nothing says the
@@ -686,7 +674,7 @@ resource "aws_ecs_service" "frontend" {
 # of any kind redeploys it), the derived-data builder's schedule runs it (the
 # family's latest revision, derived.tf), and the nightly dumps' manifests name
 # its image. ECS sends SERVICE_DEPLOYMENT_FAILED when the breaker trips, with
-# the service's ARN (`id`) as the event's resource: either service's. A local,
+# the service's ARN (`id`) as the event's resource. A local,
 # not inline, so that S-TF-3 can read the pattern at plan time: the ARNs are
 # not known until apply, and an encoded pattern holding them is unknown as a
 # whole.
@@ -694,7 +682,7 @@ locals {
   deploy_failed_pattern = {
     source      = ["aws.ecs"]
     detail-type = ["ECS Deployment State Change"]
-    resources   = [aws_ecs_service.backend.id, aws_ecs_service.frontend.id]
+    resources   = [aws_ecs_service.backend.id]
     detail = {
       eventName = ["SERVICE_DEPLOYMENT_FAILED"]
     }
@@ -703,7 +691,7 @@ locals {
 
 resource "aws_cloudwatch_event_rule" "deploy_failed" {
   name        = "${local.name}-deploy-failed"
-  description = "A deployment of the backend or frontend service failed and ECS rolled it back (circuit breaker)"
+  description = "A deployment of the service failed and ECS rolled it back (circuit breaker)"
 
   event_pattern = jsonencode(local.deploy_failed_pattern)
 
