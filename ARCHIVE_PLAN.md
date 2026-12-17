@@ -1,7 +1,7 @@
 # Archiving opening-rack jobs
 
 **Goal:** let an admin archive a completed opening-rack job. Archiving frees the job's analysis data in Postgres and keeps two things working: the results download and the rack search on the job's page. Then move production to a smaller RDS instance.
-**Status:** built (phases 1–8) on the `archive-plan` branch, 2026-12-09, with decisions 1, 2 and 4 as recommended. Rollout steps 2 onwards remain. RUNBOOK.md, "Archiving a job", is the operator's procedure. See "As built" for where the code departs from the design below.
+**Status:** built (phases 1–8) on the `archive-plan` branch, 2026-12-09, with decisions 1, 2 and 4 as recommended, and deployed. `fa99891d` was archived on 2026-12-10, its rows freed by a table rebuild by hand. Since then `archive::free` rebuilds the tables itself for a large job ("As built"). RUNBOOK.md, "Archiving a job", is the operator's procedure. See "As built" for where the code departs from the design below.
 **Evidence date:** 2026-12-08, from production (`scripts/prod-sql.sh`, read-only catalog and count queries) and the code at `414c12b`.
 
 ## As built
@@ -17,7 +17,18 @@ Where the implementation differs from the design below, and why:
 - **The admin detail estimates the space freed** (`estimated_bytes_freed`: the `position_analysis_*` tables' size times the job's share of their records), and the confirm dialog shows it.
 - **Undo is `restore-job.sh` with `UNARCHIVE=1`.** It refuses unless production has the job `archived` and the scratch copy is from before freeing. It loads the rows, then removes the archive rows in one transaction. Without the flag, the script refuses an archived job.
 - **`scripts/ops-sql/vacuum-archived.sql`** is rollout step 6.
-- **No e2e test.** The flow is covered by `backend/tests/archive.rs` (I-ARCHIVE-1 to 6) and `artifacts.rs` (I-ART-6) against real Postgres and MinIO. The frontend's new pieces are checked by `svelte-check` and a unit test of the status chip.
+- **No e2e test.** The flow is covered by `backend/tests/archive.rs` (I-ARCHIVE-1 to 10) and `artifacts.rs` (I-ART-6) against real Postgres and MinIO. The frontend's new pieces are checked by `svelte-check` and a unit test of the status chip.
+- **A large job is freed by rebuilding the tables, not rack by rack** (added after `fa99891d`'s archive, below). When the archived job holds at least half of `position_analysis_records` and at least `ARCHIVE_REBUILD_MIN_RECORDS` (50,000) records, `archive::free` copies every other job's records, moves, plies and inference into temporary tables, truncates the four tables and puts the copies back, all in one transaction. The job's share comes from `pg_stats` (its `job_id` frequency) times `pg_class.reltuples`, or from an exact count when the statistics don't have it. The rebuild runs only while no job is active: until then the archive stays `freeing` with every row present, serving from the archive, and `error` says why. The sweep tries again every 10 minutes. Standings and requests are still freed by the batch loops afterwards. Below the threshold nothing changed.
+
+### `fa99891d`, 2026-12-09/10
+
+The first archive on production showed why. Building took 4 hours and 15 minutes (20:33 to 00:47 UTC), and the switch and verify were clean. Then freeing rack by rack, as designed above, failed on `db.t3.micro`:
+
+- **It was far too slow.** A batch reaches its rows through indexes. The rows lie in the order they were written, with the job's racks spread over its whole run, so nearly every row deleted costs a page read of its own. About 1,200 read IOPS (100 MB/s) deleted about 250 racks a minute while the instance's EBS burst lasted, which would take more than 9 days for 3.2M racks.
+- **It took the site down.** It drained the instance's EBS byte balance in about 40 minutes (01:26 UTC). Read latency went from 1.7 ms to about 100 ms, and `/api/jobs` and job pages returned 503s.
+- **RDS restarted the instance.** At 03:00 the nightly `pg_dump` started reading the same tables. At 04:36, with the dump, the free loop and an ops copy all running on 1 GB of RAM and swap in use, RDS restarted the instance; the Postgres log shows a clean shutdown. That night's dump was lost, and the free loop died with its connection, so freeing stalled until the backend restarted.
+
+The rows were freed by hand instead, with the steps `rebuild_tables` now takes. The copy of the 6% to keep (other jobs' 403,372 records, 4.0M moves and 8.1M plies) took about 6 minutes once the burst balance had refilled; the records part had taken 21 minutes earlier, beside the dump. The truncate and putting the rows back took 13 minutes under the exclusive lock. Restarting the backend let the batch loops clear the standings (3.19M rows) in 27 minutes, and the job was `archived` at 07:06 UTC. The database went from 27 GB to 2.2 GB, with `VACUUM FULL` needed only on `opening_rack_progress` and `opening_rack_requests`.
 
 ## The numbers
 

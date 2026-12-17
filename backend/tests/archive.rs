@@ -651,3 +651,273 @@ async fn a_purge_waits_for_an_archive_in_progress() {
         .unwrap();
     assert_eq!(purges, 0, "the refused purge's census rolled back with it");
 }
+
+/// A config whose archives rebuild the tables for any job holding most of
+/// the analyses, however few: a test's jobs are far below production's
+/// floor.
+fn rebuilding(db: &TestDb) -> birdtest::config::Config {
+    let mut cfg = db.config();
+    cfg.archive_rebuild_min_records = 0;
+    cfg
+}
+
+/// Plies for every move of `job`'s analyses and an inference for every
+/// record, so a rebuild has all four tables of it to keep.
+async fn with_plies_and_inference(db: &TestDb, job: Uuid) {
+    sqlx::query(
+        "INSERT INTO position_analysis_plies (move_id, ply, bingo_percentage, average_score)
+         SELECT m.id, p, 5.0 + p, 20.25 + p FROM position_analysis_moves m
+         JOIN position_analysis_records r ON r.id = m.record_id
+         CROSS JOIN generate_series(0, 1) p
+         WHERE r.job_id = $1
+         ON CONFLICT DO NOTHING",
+    )
+    .bind(job)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        r#"INSERT INTO position_analysis_inference (record_id, num_leaves, total_draws, average_equity, leaves)
+           SELECT r.id, 3, 40, 12.5, '[{"leave": "AE", "draws": 20, "equity": 3.5}]'::jsonb
+           FROM position_analysis_records r WHERE r.job_id = $1"#,
+    )
+    .bind(job)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+}
+
+/// Every analysis row of `job` -- records, moves, plies, inference -- in
+/// key order, as JSON: what a rebuild must put back exactly.
+async fn analyses_of(db: &TestDb, job: Uuid) -> serde_json::Value {
+    sqlx::query_scalar(
+        "SELECT jsonb_build_object(
+             'records', (SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY r.id), '[]')
+                           FROM position_analysis_records r WHERE r.job_id = $1),
+             'moves', (SELECT coalesce(jsonb_agg(to_jsonb(m) ORDER BY m.id), '[]')
+                         FROM position_analysis_moves m
+                         JOIN position_analysis_records r ON r.id = m.record_id WHERE r.job_id = $1),
+             'plies', (SELECT coalesce(jsonb_agg(to_jsonb(p) ORDER BY p.move_id, p.ply), '[]')
+                         FROM position_analysis_plies p
+                         JOIN position_analysis_moves m ON m.id = p.move_id
+                         JOIN position_analysis_records r ON r.id = m.record_id WHERE r.job_id = $1),
+             'inference', (SELECT coalesce(jsonb_agg(to_jsonb(i) ORDER BY i.record_id), '[]')
+                             FROM position_analysis_inference i
+                             JOIN position_analysis_records r ON r.id = i.record_id WHERE r.job_id = $1))",
+    )
+    .bind(job)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap()
+}
+
+/// Polls the admin endpoint until the archive is `freeing` and says why it
+/// waits, and returns what it says.
+async fn wait_for_waiting(app: &axum::Router, job: Uuid, headers: &[(String, String)]) -> String {
+    let path = format!("/api/admin/jobs/{job}/archive");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let (status, body) = send(app, get_request(&path, headers)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let archive = &body["archive"];
+        if archive["state"] == "freeing" {
+            if let Some(why) = archive["error"].as_str() {
+                return why.to_string();
+            }
+        }
+        assert_ne!(archive["state"], "archived", "it should have waited: {body}");
+        assert_ne!(archive["state"], "failed", "{body}");
+        assert!(Instant::now() < deadline, "the archive never waited: {body}");
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+}
+
+/// The sweep's pass, until it picks the archive up: the free that left it
+/// waiting may still be returning.
+async fn resume_until_started(state: &birdtest::state::AppState) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while birdtest::archive::resume(state).await.unwrap() == 0 {
+        assert!(Instant::now() < deadline, "the sweep never picked the archive up");
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+}
+
+/// The rebuild's copies, in any session: none should outlive it.
+async fn keep_tables(db: &TestDb) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM pg_class WHERE relname LIKE 'archive\\_keep\\_%'")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap()
+}
+
+/// I-ARCHIVE-7 (ARCHIVE_PLAN.md, "As built"): a job holding most of the
+/// analyses is freed by rebuilding the four analysis tables rather than rack
+/// by rack. Every other job's records, moves, plies and inference come back
+/// exactly, with their ids, and the ids go on from where they were; the
+/// archived job's rows, standings and requests are gone; both jobs' lookups
+/// answer as before.
+#[tokio::test]
+async fn a_job_holding_most_rows_is_freed_by_rebuilding_the_tables() {
+    let db = TestDb::new().await;
+    let (state, _bucket) = db.state_with_object_store_from(rebuilding(&db)).await;
+    let app = birdtest::app(state.clone());
+    let admin = db.user("admin", true).await;
+    let headers = admin_headers(&state.cfg, admin);
+    let (job, racks) = archivable_job(&db, &app, admin, &headers).await;
+
+    // Another, smaller job, paused: a rebuild runs only while none is active.
+    let other = opening_rack_job(&db, admin, 5).await;
+    let other_racks = analyse_a_task(&app).await;
+    with_plies_and_inference(&db, other).await;
+    sqlx::query("UPDATE jobs SET status = 'inactive', allocation = 0 WHERE id = $1")
+        .bind(other)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let other_before = analyses_of(&db, other).await;
+    for table in ["records", "moves", "plies", "inference"] {
+        assert!(!other_before[table].as_array().unwrap().is_empty(), "{table}: {other_before}");
+    }
+    let other_lookups = lookups(&app, other, &other_racks).await;
+    let before = lookups(&app, job, &racks).await;
+    let last_id: i64 = sqlx::query_scalar("SELECT max(id) FROM position_analysis_records")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    // With statistics, so the job's share is read from them.
+    sqlx::query("ANALYZE position_analysis_records").execute(&db.pool).await.unwrap();
+
+    let done = archive_and_wait(&app, job, &headers).await;
+    let archive = &done["archive"];
+    assert_eq!(archive["state"], "archived", "{done}");
+    assert_eq!(archive["freed_through"], serde_json::Value::Null, "rebuilt, not freed by rack: {done}");
+    assert_eq!(archive["error"], serde_json::Value::Null, "{done}");
+
+    assert_eq!(&rows_of(&db, job).await[..5], &[0, 0, 0, 0, 0]);
+    assert_eq!(analyses_of(&db, other).await, other_before, "every other row, as it was");
+    assert_eq!(lookups(&app, other, &other_racks).await, other_lookups);
+    assert_eq!(lookups(&app, job, &racks).await, before, "the archive answers");
+    let next: i64 = sqlx::query_scalar("SELECT nextval('position_analysis_records_id_seq')")
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert!(next > last_id, "the ids go on: {next} after {last_id}");
+    assert_eq!(keep_tables(&db).await, 0, "the copies went with the transaction");
+}
+
+/// I-ARCHIVE-8: a rebuild waits while any job is active. The archive serves
+/// from the moment it is verified, frees nothing, and says why on the admin
+/// page; once no job is active the sweep's next pass rebuilds.
+#[tokio::test]
+async fn a_rebuild_waits_while_a_job_is_active() {
+    let db = TestDb::new().await;
+    let (state, _bucket) = db.state_with_object_store_from(rebuilding(&db)).await;
+    let app = birdtest::app(state.clone());
+    let admin = db.user("admin", true).await;
+    let headers = admin_headers(&state.cfg, admin);
+    let (job, racks) = archivable_job(&db, &app, admin, &headers).await;
+    let other = opening_rack_job(&db, admin, 5).await;
+    analyse_a_task(&app).await;
+    let other_before = analyses_of(&db, other).await;
+    let before = lookups(&app, job, &racks).await;
+    let rows_before = rows_of(&db, job).await;
+
+    let path = format!("/api/admin/jobs/{job}/archive");
+    let (status, body) = send(&app, post_json(&path, &borrowed(&headers), json!({}))).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let why = wait_for_waiting(&app, job, &headers).await;
+    assert!(why.contains(&format!("job {other} is active")), "{why}");
+    assert_eq!(rows_of(&db, job).await, rows_before, "nothing freed while it waits");
+    assert_eq!(lookups(&app, job, &racks).await, before, "the archive serves meanwhile");
+
+    sqlx::query("UPDATE jobs SET status = 'inactive', allocation = 0 WHERE id = $1")
+        .bind(other)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    resume_until_started(&state).await;
+    let done = wait_for_archive(&app, job, &headers).await;
+    assert_eq!(done["archive"]["state"], "archived", "{done}");
+    assert_eq!(done["archive"]["error"], serde_json::Value::Null, "{done}");
+    assert_eq!(done["archive"]["freed_through"], serde_json::Value::Null, "{done}");
+    assert_eq!(&rows_of(&db, job).await[..5], &[0, 0, 0, 0, 0]);
+    assert_eq!(analyses_of(&db, other).await, other_before);
+}
+
+/// I-ARCHIVE-9: a rebuild stopped part way changes nothing. One that cannot
+/// take the tables for its swap -- a long reader holds them, as the nightly
+/// dump does -- gives up after its lock wait with every row where it was and
+/// no copy left behind, says why, and the sweep's next pass finishes it.
+#[tokio::test]
+async fn a_rebuild_that_cannot_take_its_locks_changes_nothing_and_is_tried_again() {
+    let db = TestDb::new().await;
+    let mut cfg = rebuilding(&db);
+    cfg.archive_rebuild_lock_wait = Duration::from_millis(300);
+    let (state, _bucket) = db.state_with_object_store_from(cfg).await;
+    let app = birdtest::app(state.clone());
+    let admin = db.user("admin", true).await;
+    let headers = admin_headers(&state.cfg, admin);
+    let (job, _) = archivable_job(&db, &app, admin, &headers).await;
+    let other = opening_rack_job(&db, admin, 5).await;
+    analyse_a_task(&app).await;
+    with_plies_and_inference(&db, other).await;
+    sqlx::query("UPDATE jobs SET status = 'inactive', allocation = 0 WHERE id = $1")
+        .bind(other)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let other_before = analyses_of(&db, other).await;
+    let rows_before = rows_of(&db, job).await;
+
+    // A reader in a long transaction: the copy runs beside it, the swap
+    // cannot.
+    let mut reader = db.pool.begin().await.unwrap();
+    let _: i64 = sqlx::query_scalar("SELECT count(*) FROM position_analysis_plies")
+        .fetch_one(&mut *reader)
+        .await
+        .unwrap();
+    let path = format!("/api/admin/jobs/{job}/archive");
+    let (status, body) = send(&app, post_json(&path, &borrowed(&headers), json!({}))).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let why = wait_for_waiting(&app, job, &headers).await;
+    assert!(why.contains("long query"), "{why}");
+    assert_eq!(rows_of(&db, job).await, rows_before, "the truncate rolled back");
+    assert_eq!(analyses_of(&db, other).await, other_before);
+    assert_eq!(keep_tables(&db).await, 0, "no copy left behind");
+    reader.rollback().await.unwrap();
+
+    resume_until_started(&state).await;
+    let done = wait_for_archive(&app, job, &headers).await;
+    assert_eq!(done["archive"]["state"], "archived", "{done}");
+    assert_eq!(&rows_of(&db, job).await[..5], &[0, 0, 0, 0, 0]);
+    assert_eq!(analyses_of(&db, other).await, other_before);
+}
+
+/// I-ARCHIVE-10: a job holding less than half of the analyses is freed rack
+/// by rack, as before, whatever the floor: the cursor reaches its last rack.
+#[tokio::test]
+async fn a_job_holding_less_than_half_is_freed_rack_by_rack() {
+    let db = TestDb::new().await;
+    let (state, _bucket) = db.state_with_object_store_from(rebuilding(&db)).await;
+    let app = birdtest::app(state.clone());
+    let admin = db.user("admin", true).await;
+    let headers = admin_headers(&state.cfg, admin);
+    let (job, _) = archivable_job(&db, &app, admin, &headers).await;
+    let other = opening_rack_job(&db, admin, 40).await;
+    analyse_a_task(&app).await;
+    let other_before = rows_of(&db, other).await;
+    assert!(other_before[0] > rows_of(&db, job).await[0], "the other job is the bigger");
+    let last: String = sqlx::query_scalar(
+        "SELECT rack FROM position_analysis_records WHERE job_id = $1 ORDER BY rack DESC LIMIT 1",
+    )
+    .bind(job)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+
+    let done = archive_and_wait(&app, job, &headers).await;
+    assert_eq!(done["archive"]["state"], "archived", "{done}");
+    assert_eq!(done["archive"]["freed_through"], last.as_str(), "freed by rack: {done}");
+    assert_eq!(&rows_of(&db, job).await[..5], &[0, 0, 0, 0, 0]);
+    assert_eq!(rows_of(&db, other).await, other_before);
+}
