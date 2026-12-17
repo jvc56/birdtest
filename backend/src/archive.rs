@@ -20,7 +20,8 @@
 //! The work runs on a background task, shaped like an export's
 //! ([`crate::exports`]): `building` (copy, write, verify) -> `serving` (reads
 //! switch to the archive; nothing deleted yet) -> `freeing` (the rows deleted
-//! in batches by rack, resumable) -> `archived`. A failure while building
+//! in batches by rack, resumable, or for a job that is most of the tables by
+//! rebuilding them without it: [`free`]) -> `archived`. A failure while building
 //! leaves the job as it was, its row `failed`, and it may be started again.
 //! There is no unarchive: the undo is a restore of the job's rows from a dump
 //! (`scripts/restore-job.sh` with `UNARCHIVE=1`, RUNBOOK "Archiving a job").
@@ -1088,12 +1089,21 @@ impl Drop for Freeing {
 /// Every delete is idempotent, so a free stopped anywhere -- a restart, an
 /// error -- is resumed by running it again (startup and the sweep do,
 /// [`resume`]). Does nothing for a job this process is already freeing.
+///
+/// A job that holds most of the analyses is not freed rack by rack but by
+/// rebuilding the four `position_analysis_*` tables around everything else
+/// ([`rebuild_tables`]), and only while no job is active: until then the
+/// archive keeps serving, says why in `error`, and the sweep tries again. See
+/// [`free_plan`].
 pub async fn free(state: &AppState, job_id: Uuid) -> AppResult<()> {
     let Some(_freeing) = Freeing::take(job_id) else {
         return Ok(());
     };
     let Some(mut cursor) = sqlx::query_scalar::<_, Option<String>>(
-        "UPDATE job_archives SET state = 'freeing'
+        // `error` cleared: on a serving or freeing archive it only ever says
+        // why a rebuild is waiting (`wait_for_rebuild`), said again below if
+        // it still is.
+        "UPDATE job_archives SET state = 'freeing', error = NULL
          WHERE job_id = $1 AND state IN ('serving', 'freeing') RETURNING freed_through",
     )
     .bind(job_id)
@@ -1103,6 +1113,25 @@ pub async fn free(state: &AppState, job_id: Uuid) -> AppResult<()> {
         return Ok(());
     };
     let pause = state.cfg.archive_free_pause;
+
+    match free_plan(state, job_id).await? {
+        FreePlan::ByRack => {}
+        FreePlan::Rebuild { job_rows, total_rows } => {
+            tracing::info!(%job_id, job_rows, total_rows, "freeing an archived job by rebuilding the analysis tables");
+            match rebuild_tables(state, job_id).await {
+                Ok(Rebuilt::Done { kept_records }) => {
+                    tracing::info!(%job_id, kept_records, "rebuilt the analysis tables without the archived job");
+                }
+                Ok(Rebuilt::Deferred(why)) => return wait_for_rebuild(state, job_id, &why).await,
+                Err(err) if err.db_code.as_deref() == Some(crate::error::LOCK_NOT_AVAILABLE) => {
+                    let why = "a long query or write held the analysis tables past the lock wait: the nightly dump?";
+                    return wait_for_rebuild(state, job_id, why).await;
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        FreePlan::Wait(why) => return wait_for_rebuild(state, job_id, &why).await,
+    }
 
     // The analyses and standings, by rack.
     loop {
@@ -1232,6 +1261,248 @@ async fn lock_freeing(conn: &mut sqlx::PgConnection, job_id: Uuid) -> AppResult<
         return Err(AppError::internal("the archive is no longer freeing"));
     }
     Ok(())
+}
+
+/// How [`free`] deletes an archived job's analyses.
+#[derive(Debug, PartialEq)]
+enum FreePlan {
+    /// Rack by rack, a batch a transaction, resumable from `freed_through`.
+    ByRack,
+    /// By rebuilding the analysis tables around every other job's rows.
+    Rebuild { job_rows: i64, total_rows: i64 },
+    /// It should be rebuilt and cannot be yet, for this reason.
+    Wait(String),
+}
+
+/// Rack by rack suits a job that is a small part of the analysis tables and
+/// is hopeless for one that is most of them. A batch reaches its rows through
+/// indexes, and the rows lie in the order they were written -- a job's racks
+/// spread over its whole run, other jobs' between them -- so nearly every row
+/// deleted costs a page read of its own. Freeing fa99891d that way (6.7
+/// million records, 70 million moves and 142 million plies: 94% of the
+/// tables) on db.t3.micro managed about 250 racks a minute while the
+/// instance's I/O burst lasted, which is nine days for 3.2 million racks. It
+/// drained the burst in forty minutes, and the site then answered 503s
+/// (2026-12-10, ARCHIVE_PLAN.md "As built"). Reading the tables once in
+/// order and keeping only the other jobs' rows took about twenty minutes.
+/// So a job holding at least half of the records, and at least
+/// `archive_rebuild_min_records` of them, is rebuilt. Below that the batches
+/// finish in an hour or two, and are not worth the rebuild's table locks.
+///
+/// The share is the planner's: the job's frequency among `pg_stats`' most
+/// common values of `job_id`, times `pg_class.reltuples`. Autovacuum's
+/// ANALYZE keeps both, and reading them is free. A job holding half a table
+/// is always among its most common values. A job missing from them, or a
+/// table never analysed, is counted exactly instead, through the feed index;
+/// either way that job is a small one.
+///
+/// A rebuild keeps writers off the tables while it copies (minutes), so it
+/// waits for a moment when no job is active, rather than stall every
+/// worker's upload.
+async fn free_plan(state: &AppState, job_id: Uuid) -> AppResult<FreePlan> {
+    let (total, freq): (f64, Option<f64>) = sqlx::query_as(
+        "SELECT c.reltuples::float8,
+                (SELECT s.most_common_freqs[array_position(s.most_common_vals::text::uuid[], $1)]
+                   FROM pg_stats s
+                  WHERE s.schemaname = current_schema()
+                    AND s.tablename = 'position_analysis_records' AND s.attname = 'job_id')::float8
+           FROM pg_class c WHERE c.oid = 'position_analysis_records'::regclass",
+    )
+    .bind(job_id)
+    .fetch_one(&state.pool)
+    .await?;
+    let (job_rows, total_rows) = match freq {
+        Some(freq) if total >= 0.0 => ((freq * total) as i64, total as i64),
+        _ => {
+            let job: i64 = sqlx::query_scalar("SELECT count(*) FROM position_analysis_records WHERE job_id = $1")
+                .bind(job_id)
+                .fetch_one(&state.pool)
+                .await?;
+            // -1: never vacuumed or analysed, so a table no bigger than
+            // autovacuum's thresholds, and cheap to count.
+            let total = if total >= 0.0 {
+                (total as i64).max(job)
+            } else {
+                sqlx::query_scalar("SELECT count(*) FROM position_analysis_records").fetch_one(&state.pool).await?
+            };
+            (job, total)
+        }
+    };
+    let min = i64::try_from(state.cfg.archive_rebuild_min_records).unwrap_or(i64::MAX);
+    if job_rows < min || job_rows.saturating_mul(2) < total_rows {
+        return Ok(FreePlan::ByRack);
+    }
+    if let Some(active) = active_job(&state.pool).await? {
+        return Ok(FreePlan::Wait(format!("job {active} is active")));
+    }
+    Ok(FreePlan::Rebuild { job_rows, total_rows })
+}
+
+async fn active_job<'e>(conn: impl sqlx::PgExecutor<'e>) -> AppResult<Option<Uuid>> {
+    Ok(sqlx::query_scalar("SELECT id FROM jobs WHERE status = 'active' ORDER BY created_at LIMIT 1")
+        .fetch_optional(conn)
+        .await?)
+}
+
+/// Leaves a free that should rebuild for the sweep to try again: the archive
+/// stays `freeing`, serving from the archive with every row still present,
+/// and its `error` says why (the admin page shows it; [`free`] clears it).
+async fn wait_for_rebuild(state: &AppState, job_id: Uuid, why: &str) -> AppResult<()> {
+    let note = format!(
+        "waiting to rebuild the analysis tables ({why}); tried again every {} minutes",
+        RESUME_SWEEP_INTERVAL.as_secs() / 60
+    );
+    sqlx::query("UPDATE job_archives SET error = $2 WHERE job_id = $1 AND state = 'freeing'")
+        .bind(job_id)
+        .bind(&note)
+        .execute(&state.pool)
+        .await?;
+    tracing::warn!(%job_id, why, "an archived job's rebuild waits; the sweep tries again");
+    Ok(())
+}
+
+#[derive(Debug)]
+enum Rebuilt {
+    Done { kept_records: u64 },
+    Deferred(String),
+}
+
+/// The analysis tables, parents first.
+const ANALYSIS_TABLES: &str =
+    "position_analysis_records, position_analysis_moves, position_analysis_plies, position_analysis_inference";
+
+/// Frees an archived job's analyses by rebuilding the four tables without
+/// them: every other job's records, moves, plies and inference are copied
+/// into temporary tables, the four are truncated, and the copies are put
+/// back. TRUNCATE gives the files' space back at commit, which deleting rows
+/// never does (no `VACUUM FULL` of these tables after). The ids are kept, and
+/// the sequences are not reset.
+///
+/// One transaction, so a rebuild stopped anywhere -- a restart, an error, a
+/// lock it could not get -- leaves nothing changed and nothing behind (the
+/// temporary tables go with it), and is simply run again. While it copies it
+/// holds SHARE ROW EXCLUSIVE on the tables. That lets every read through,
+/// the site's lookups and pages and the nightly dump included, and keeps
+/// every write out, so no row can be written after its table is copied and
+/// lost to the truncate. That mode conflicts with itself too, so two
+/// rebuilds never both copy and then deadlock on the upgrade. The swap then
+/// takes ACCESS EXCLUSIVE, which every read waits for, for the few minutes
+/// of putting the rows back. Both locks wait at most
+/// `archive_rebuild_lock_wait`. A long reader (the dump) fails the rebuild
+/// rather than queue the site behind it, and the sweep tries again. The
+/// archive's row is locked throughout, as for a batch ([`lock_freeing`]).
+///
+/// Memory stays at the session's `work_mem`: the instance has 1 GB. The
+/// copies need disk for the kept rows twice over, briefly, which is small
+/// beside what the truncate gives back: a rebuild only runs for a job that
+/// holds most of the rows.
+///
+/// The standings and requests are not rebuilt. [`free`]'s later loops
+/// delete them through `(job_id, rack)` and the task index, whose rows were
+/// written together, so their batches read pages in a row: 3.2 million
+/// standings took 27 minutes in production.
+async fn rebuild_tables(state: &AppState, job_id: Uuid) -> AppResult<Rebuilt> {
+    let started = std::time::Instant::now();
+    let mut tx = state.pool.begin().await?;
+    lock_freeing(&mut tx, job_id).await?;
+    sqlx::query(&format!("SET LOCAL lock_timeout = '{}ms'", state.cfg.archive_rebuild_lock_wait.as_millis()))
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(&format!("LOCK TABLE {ANALYSIS_TABLES} IN SHARE ROW EXCLUSIVE MODE")).execute(&mut *tx).await?;
+    // Under the lock: a job activated since the plan writes nothing until it
+    // is released, and would only wait the copy out, but it is the moment the
+    // plan said to wait for.
+    if let Some(active) = active_job(&mut *tx).await? {
+        tx.rollback().await?;
+        return Ok(Rebuilt::Deferred(format!("job {active} is active")));
+    }
+
+    // Temporary tables, dropped at commit or with a rollback. Each statement
+    // naming one is not kept prepared on the pooled connection: the next
+    // rebuild's tables are new ones of the same names.
+    let ddl = [
+        "CREATE TEMP TABLE archive_keep_records (LIKE position_analysis_records) ON COMMIT DROP",
+        "CREATE TEMP TABLE archive_keep_moves (LIKE position_analysis_moves) ON COMMIT DROP",
+        "CREATE TEMP TABLE archive_keep_plies (LIKE position_analysis_plies) ON COMMIT DROP",
+        "CREATE TEMP TABLE archive_keep_inference (LIKE position_analysis_inference) ON COMMIT DROP",
+    ];
+    for statement in ddl {
+        sqlx::query(statement).persistent(false).execute(&mut *tx).await?;
+    }
+    let records = sqlx::query(
+        "INSERT INTO archive_keep_records SELECT * FROM position_analysis_records WHERE job_id <> $1",
+    )
+    .bind(job_id)
+    .persistent(false)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    // Keyed and analysed, so the children's copies below join to it by hash
+    // or by index as the planner judges, with sizes it knows.
+    for statement in ["ALTER TABLE archive_keep_records ADD PRIMARY KEY (id)", "ANALYZE archive_keep_records"] {
+        sqlx::query(statement).persistent(false).execute(&mut *tx).await?;
+    }
+    let moves = sqlx::query(
+        "INSERT INTO archive_keep_moves SELECT m.* FROM position_analysis_moves m
+         WHERE m.record_id IN (SELECT id FROM archive_keep_records)",
+    )
+    .persistent(false)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    for statement in ["ALTER TABLE archive_keep_moves ADD PRIMARY KEY (id)", "ANALYZE archive_keep_moves"] {
+        sqlx::query(statement).persistent(false).execute(&mut *tx).await?;
+    }
+    let plies = sqlx::query(
+        "INSERT INTO archive_keep_plies SELECT p.* FROM position_analysis_plies p
+         WHERE p.move_id IN (SELECT id FROM archive_keep_moves)",
+    )
+    .persistent(false)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    let inference = sqlx::query(
+        "INSERT INTO archive_keep_inference SELECT i.* FROM position_analysis_inference i
+         WHERE i.record_id IN (SELECT id FROM archive_keep_records)",
+    )
+    .persistent(false)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    let copied = started.elapsed();
+
+    sqlx::query(&format!("LOCK TABLE {ANALYSIS_TABLES} IN ACCESS EXCLUSIVE MODE")).execute(&mut *tx).await?;
+    sqlx::query(
+        "TRUNCATE position_analysis_plies, position_analysis_moves, position_analysis_inference,
+                  position_analysis_records",
+    )
+    .execute(&mut *tx)
+    .await?;
+    for (table, copy, expected) in [
+        ("position_analysis_records", "archive_keep_records", records),
+        ("position_analysis_moves", "archive_keep_moves", moves),
+        ("position_analysis_plies", "archive_keep_plies", plies),
+        ("position_analysis_inference", "archive_keep_inference", inference),
+    ] {
+        let put = sqlx::query(&format!("INSERT INTO {table} SELECT * FROM {copy}"))
+            .persistent(false)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+        if put != expected {
+            // Unreachable while the lock holds; a rollback undoes the truncate.
+            return Err(AppError::internal(format!("{table}: copied {expected} rows, put back {put}")));
+        }
+    }
+    tx.commit().await?;
+    tracing::info!(
+        %job_id, records, moves, plies, inference,
+        copy_seconds = copied.as_secs(), total_seconds = started.elapsed().as_secs(),
+        "analysis tables rebuilt"
+    );
+    // Fresh statistics: the planner's were of the tables before.
+    sqlx::query(&format!("ANALYZE {ANALYSIS_TABLES}")).execute(&state.pool).await?;
+    Ok(Rebuilt::Done { kept_records: records })
 }
 
 /// Deletes records and everything under them, children first: each child

@@ -1916,23 +1916,51 @@ as it moves:
 |---|---|---|
 | `building` | Copying the export, writing the search file, checking it against the live lookup | the database |
 | `serving` | Verified; nothing deleted yet | the archive |
-| `freeing` | Deleting the job's rows in batches of 500 racks, each its own transaction | the archive |
+| `freeing` | Deleting the job's rows: by rebuilding the analysis tables for a large job, or in batches of 500 racks, each its own transaction | the archive |
 | `archived` | Done | the archive |
 | `failed` | Building or verifying failed; its objects are removed and the job is as it was | the database |
 
 Building reads the whole job once, like an export build, and takes one of the
-export build slots. Freeing a job the size of `fa99891d` runs for hours:
-watch `EBSByteBalance%`, ReadLatency and FreeableMemory. It pauses
-`ARCHIVE_FREE_PAUSE_MS` (default 200) between batches; set it higher in the
-task definition's environment to go gentler. From the shell:
+export build slots.
+
+**How the rows are freed.** A job holding at least half of the analysis
+records, and at least `ARCHIVE_REBUILD_MIN_RECORDS` (default 50,000) of them,
+is freed by **rebuilding** `position_analysis_records`, `_moves`, `_plies` and
+`_inference`. Every other job's rows are copied aside, the four tables are
+truncated, and the copies are put back, all in one transaction. Smaller jobs
+are freed rack by rack, in batches. Rack by rack is hopeless for a large job:
+the rows lie in the order they were written, so every row deleted is a disk
+read. On 2026-12-10 it freed `fa99891d` at about 250 racks a minute (9+ days),
+drained the instance's EBS burst in 40 minutes, and left the site answering
+503s until the tables were rebuilt by hand (ARCHIVE_PLAN.md, "As built").
+
+The rebuild needs a moment with **no job active**: while it copies, it blocks
+every write to the four tables (reads go on), and the swap then blocks reads
+too, for minutes (13 on `db.t3.micro` for 400k kept records). While any job
+is active the archive stays `freeing` and serves from the archive, nothing is
+deleted, `error` says which job it is waiting for, and the admin card shows
+"Not yet: …". The backend tries again every 10 minutes, so pause the active
+jobs, or wait for them. A long query that holds the tables past
+`ARCHIVE_REBUILD_LOCK_WAIT_MS` (default 20,000), such as the nightly dump at
+03:00 UTC, makes that attempt give up with nothing changed, and it is tried
+again. The log says `analysis tables rebuilt` with the rows kept and the
+seconds taken. Then the batch loops delete the job's standings and requests
+(27 minutes for `fa99891d`'s 3.2M standings).
+
+Watch `EBSByteBalance%`, ReadLatency and FreeableMemory while it frees.
+Batches pause `ARCHIVE_FREE_PAUSE_MS` (default 200) between them; set it
+higher in the task definition's environment to go gentler. From the shell:
 
 ```bash
 scripts/prod-sql.sh "SELECT job_id, state, search_racks, search_blocks, freed_through, error, requested_at, serving_at, completed_at FROM job_archives ORDER BY requested_at DESC"
 ```
 
 A `failed` archive says why in `error`. Fix the cause and press **Archive**
-again. A restart during `freeing` loses nothing: the backend resumes from
-`freed_through` at startup and every 10 minutes. A restart during `building`
+again. On a `freeing` archive, `error` only ever says why a rebuild is
+waiting. A restart during `freeing` loses nothing: the backend resumes from
+`freed_through` at startup and every 10 minutes, and a rebuild a restart cut
+off has changed nothing and is run again from the start. A rebuilt job's
+`freed_through` stays empty. A restart during `building`
 fails that attempt at startup; start it again. The audit log has
 `job.archive.started`, `job.archive.serving`, `job.archived` (with the census
 of what was freed) or `job.archive.failed`.
@@ -1943,9 +1971,10 @@ rows and objects. While an archive is building or freeing, purge and delete
 are refused.
 
 **Give the disk back.** Deleting rows does not shrink the tables' files, and
-the nightly dump still reads every empty page. Once the state is `archived`,
-in a quiet moment with no opening-rack job active (each table is locked while
-it is rewritten):
+the nightly dump still reads every empty page. A rebuild's truncate gives the
+four analysis tables' space back at once, but not the standings' and
+requests'. Once the state is `archived`, in a quiet moment with no
+opening-rack job active (each table is locked while it is rewritten):
 
 ```bash
 scripts/prod-psql.sh scripts/ops-sql/vacuum-archived.sql

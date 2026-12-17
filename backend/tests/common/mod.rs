@@ -235,6 +235,10 @@ impl TestDb {
             mail_max_per_second: 1,
             // An archive frees its rows without pausing between batches.
             archive_free_pause: Duration::ZERO,
+            // Production's: a test's jobs are far smaller, so they free rack
+            // by rack unless a test lowers it to reach the rebuild.
+            archive_rebuild_min_records: 50_000,
+            archive_rebuild_lock_wait: Duration::from_secs(20),
         }
     }
 
@@ -254,11 +258,17 @@ impl TestDb {
     /// `TEST_S3_ENDPOINT=http://localhost:9000` (its MinIO's credentials are
     /// the defaults below).
     pub async fn state_with_object_store(&self) -> (AppState, TestBucket) {
+        self.state_with_object_store_from(self.config()).await
+    }
+
+    /// [`Self::state_with_object_store`], from `cfg` rather than
+    /// `config()`: for an object-store test that also needs a setting of its
+    /// own.
+    pub async fn state_with_object_store_from(&self, mut cfg: Config) -> (AppState, TestBucket) {
         let endpoint = std::env::var("TEST_S3_ENDPOINT").expect(
             "TEST_S3_ENDPOINT is required for object-store tests (see TESTING.md, tier 2), \
              e.g. http://localhost:9000 against the compose MinIO",
         );
-        let mut cfg = self.config();
         cfg.s3_endpoint = Some(endpoint.clone());
         cfg.s3_bucket = format!("bt-{}", &Uuid::new_v4().simple().to_string()[..20]);
         aws_env();

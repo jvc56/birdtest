@@ -773,6 +773,14 @@
               {:else if row.state === 'serving' || row.state === 'freeing'}
                 Searches read the archive. Deleting the job's rows from the database
                 {#if row.freed_through}(through rack <span class="font-mono">{row.freed_through}</span>){/if}…
+                <!-- On a serving or freeing archive `error` only ever says why
+                     the rebuild of the analysis tables is waiting
+                     (archive::wait_for_rebuild). -->
+                {#if row.error}
+                  <span class="block text-muted-foreground" data-testid="job-archive-waiting"
+                    >Not yet: {row.error}.</span
+                  >
+                {/if}
               {:else}
                 Archived {row.completed_at ? new Date(row.completed_at).toLocaleString() : ''}.
               {/if}
