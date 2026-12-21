@@ -65,9 +65,9 @@ pub fn router() -> Router<AppState> {
 /// column's CHECK (`jobs.max_task_seconds`), which a test cannot get under
 /// either (one that wants a claim past its deadline moves the claim's
 /// `deadline_at`). Ten minutes, because a task's first claim on a machine may
-/// build the job's rack info table first -- a minute to three, which cannot
-/// be stopped part-way and is kept for every task after it -- and a limit
-/// near that would stop that task, every time, on every new machine. Over a
+/// build the job's derived files first (a rack info table, now retired, took
+/// a minute to three and could not be stopped part-way), and a limit near
+/// that would stop that task, every time, on every new machine. Over a
 /// day a lost claim held its task for that long.
 const MIN_TASK_SECONDS: i32 = 600;
 const MAX_TASK_SECONDS: i32 = 86_400;
@@ -660,7 +660,7 @@ async fn job_skipped_tables(
     ))
 }
 
-/// The wordmaps and rack info tables a job needs and how their builds stand.
+/// The wordmaps a job needs and how their builds stand.
 /// A job is not dispatched until every one is built, so this is what an
 /// active job that nothing claims from is waiting for.
 async fn job_derived_data(
@@ -780,6 +780,9 @@ struct CreatePlayerConfigBody {
     movegens_per_move: Option<i64>,
     #[serde(default)]
     use_wordmap: Option<bool>,
+    /// Retired, with no effect: MAGPIE is dropping the rack info table. Still
+    /// accepted and stored (absent: false), and returned by the read APIs; no
+    /// table is built or pinned for it and assignments always say false.
     #[serde(default)]
     use_rit: Option<bool>,
     /// Retired, with no effect: MAGPIE is dropping the word info table. Still
@@ -1236,12 +1239,9 @@ async fn create_player_config(
     // On unless the config says otherwise, as the form has it: a wordmap is a
     // large speedup in move generation, and workers build one on demand.
     .bind(body.use_wordmap.unwrap_or(true))
-    // On unless the config says otherwise, as the form has it: a rack info
-    // table speeds up move generation further still. It is large -- about
-    // 1.9 GB on a contributor's disk and in its memory -- and the server
-    // builds it before any job using it dispatches, once per (lexicon,
-    // leaves) pair.
-    .bind(body.use_rit.unwrap_or(true))
+    // Retired, and off unless the body says otherwise: MAGPIE is dropping the
+    // rack info table, and a stored true asks for nothing.
+    .bind(body.use_rit.unwrap_or(false))
     .bind(min_play_iterations)
     .bind(&threshold)
     .bind(&sampling_rule)
@@ -1286,7 +1286,7 @@ async fn create_player_config(
 }
 
 /// The most blanks a distribution may have for MAGPIE to build a wordmap
-/// (`wmp_maker.c`), and with it a rack info table.
+/// (`wmp_maker.c`).
 const MAGPIE_MAX_WORDMAP_BLANKS: u32 = 2;
 
 /// The most racks one leave task forces: 200 times the form's default of 50,
@@ -1404,21 +1404,8 @@ fn validate_player_config_body(body: &CreatePlayerConfigBody) -> AppResult<()> {
     if body.utility_spread_scale.is_some_and(|v| !v.is_finite() || v <= 0.0) {
         err = err.with_field("utility_spread_scale", "must be a finite, positive number");
     }
-    // `use_rit` was refused outright until the server could check a table. A
-    // rack info table is not an exact accelerator the way a wordmap is: each
-    // entry carries precomputed leave values, which move generation uses in
-    // place of the loaded leaves. It was found by lexicon name alone, recorded
-    // nothing about the KLV it was built from, and was covered by no digest,
-    // so a player whose leaves are not that KLV -- or a contributor whose
-    // table is older than their leaves -- ranked moves on the wrong values
-    // with nothing to say so.
-    //
-    // Both halves of that are now closed. The server builds the table for this
-    // exact (lexicon, leaves) pair with its own pinned MAGPIE and sends the
-    // hash with every claim, and the file is named for the pair rather than
-    // the lexicon, so two jobs on one lexicon with different leaves cannot
-    // share one. A job that asks for a table waits until it is built; see
-    // `derived` and README.md's "MAGPIE on the server".
+    // `use_rit` is accepted whatever it says: the rack info table is retired,
+    // and the setting asks for nothing (see `derived`).
     if err.fields.is_empty() {
         Ok(())
     } else {
@@ -1585,7 +1572,7 @@ enum JobTypeConfig {
     Leave {
         /// The player the leave-generating bot plays as, in both seats: its
         /// lexicon and wordmap setting are the job's. Held to static equity
-        /// play without a rack info table (see [`validate_leave_player`]).
+        /// play (see [`validate_leave_player`]).
         player_config_id: Uuid,
         num_iterations: i32,
         /// One occurrence target per generation, in order; its length is how
@@ -1889,9 +1876,9 @@ async fn create_job(
         // write, so it happens after the transaction commits rather than inside it.
         registry::initialize_job_artifacts(&state, job).await?;
 
-        // Queued at creation rather than at activation: a rack info table takes
-        // minutes to build, and the admin who creates a job typically activates it
-        // in the next breath. Requesting it now means the wait happens while they
+        // Queued at creation rather than at activation: a build takes time, and
+        // the admin who creates a job typically activates it in the next
+        // breath. Requesting it now means the wait happens while they
         // are still deciding rather than after.
         request_derived_data(&state, job.id).await?;
     }
@@ -1946,23 +1933,23 @@ async fn insert_job(
         .await?;
     opening_book_problem(&mut *tx, &job, letterdist_name).await?;
     refuse_one_name_for_two_files(&mut *tx, &job).await?;
-    // MAGPIE builds a wordmap, and so a rack info table, for at most two
-    // blanks (`cannot create WMP with more than 2 blanks`, an abort): a job
-    // that needs either on `english_super` was created, its build failed
-    // three times, and it never dispatched, with nothing on its page to say
-    // why (the audit's pass 7). A job needs nothing else: the word info
-    // table is retired, and a player's stored `use_wit` asks for no file.
+    // MAGPIE builds a wordmap for at most two blanks (`cannot create WMP with
+    // more than 2 blanks`, an abort): a job that needs one on `english_super`
+    // was created, its build failed three times, and it never dispatched,
+    // with nothing on its page to say why (the audit's pass 7). A job needs
+    // nothing else: the word and rack info tables are retired, and a player's
+    // stored `use_wit` or `use_rit` asks for no file.
     if blanks > MAGPIE_MAX_WORDMAP_BLANKS
         && !crate::derived::needs_for_job(&mut *tx, job.id).await?.is_empty()
     {
         return Err(AppError::bad_request(
-            "no wordmap or rack info table can be built for this letter distribution",
+            "no wordmap can be built for this letter distribution",
         )
         .with_field(
             "letterdist_id",
             format!(
-                "{letterdist_name} has {blanks} blanks, and MAGPIE builds them for at most \
-                 {MAGPIE_MAX_WORDMAP_BLANKS}: no player of this job may use either"
+                "{letterdist_name} has {blanks} blanks, and MAGPIE builds wordmaps for at \
+                 most {MAGPIE_MAX_WORDMAP_BLANKS}: no player of this job may use one"
             ),
         ));
     }
@@ -2782,11 +2769,9 @@ async fn player_file_names(
 /// equity, with the generation's KLV supplying the leave half of that equity.
 /// A simulating player would rank on something else and play each game orders
 /// of magnitude slower; a score sort ignores the very leave values each
-/// generation feeds back in, so no generation would learn from the last; and a
-/// rack info table caches the leave values of one fixed KLV, where every
-/// generation plays a new one -- MAGPIE loads none for this job type, so the
-/// setting would be shown and not honoured. Each is refused rather than
-/// quietly overridden.
+/// generation feeds back in, so no generation would learn from the last. Each
+/// is refused rather than quietly overridden. (Its `use_rit` is not checked:
+/// the rack info table is retired, and the setting asks for nothing.)
 ///
 /// Its lexicon must be a kwg that the job's distribution can spell. Its leaves
 /// are not checked: every generation plays a server-built KLV, generation 1's
@@ -2796,10 +2781,9 @@ async fn validate_leave_player(
     player_config_id: Uuid,
     letterdist_name: &str,
 ) -> AppResult<()> {
-    let (plies, sort, use_rit, endgame_plies, kwg_role, lexicon) =
-        sqlx::query_as::<_, (i32, String, bool, i32, String, String)>(
-            "SELECT pc.num_plies, pc.sort_strategy, pc.use_rit, pc.endgame_plies, kwg.role,
-                    kwg.name
+    let (plies, sort, endgame_plies, kwg_role, lexicon) =
+        sqlx::query_as::<_, (i32, String, i32, String, String)>(
+            "SELECT pc.num_plies, pc.sort_strategy, pc.endgame_plies, kwg.role, kwg.name
              FROM player_configs pc JOIN input_data kwg ON kwg.id = pc.kwg_id
              WHERE pc.id = $1",
         )
@@ -2814,9 +2798,6 @@ async fn validate_leave_player(
     }
     if sort != "equity" {
         problems.push(format!("sorts on {sort} (it must sort on equity)"));
-    }
-    if use_rit {
-        problems.push("asks for a rack info table (it must not)".to_string());
     }
     // A leave game ends before the bag is small enough for either solver, so
     // the settings would be shown and never honoured.
@@ -4522,7 +4503,7 @@ async fn backups(
     Ok(Json(backups::status(&state.pool).await?))
 }
 
-/// Queues a build for every wordmap and rack info table the job needs.
+/// Queues a build for every wordmap the job needs.
 ///
 /// Logged rather than returned on failure: a job that exists without its
 /// derived files simply does not dispatch, which is visible at
@@ -4572,10 +4553,11 @@ struct DerivedDataRow {
     built_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
-/// Every wordmap and rack info table the server has been asked to build.
+/// Every derived file the server has been asked to build: wordmaps, and the
+/// rows of the retired word and rack info tables from before.
 ///
-/// The admin-facing half of the dispatch gate: a job that asks for a rack info
-/// table is not handed out until this says `built`, and a build that failed is
+/// The admin-facing half of the dispatch gate: a job that asks for a wordmap
+/// is not handed out until this says `built`, and a build that failed is
 /// the reason a job is quietly doing nothing. Without this page, "the job is
 /// active and no worker is claiming from it" has no visible cause.
 async fn list_derived_data(
@@ -4588,9 +4570,9 @@ async fn list_derived_data(
                     concat_ws(', ', k.path || ' (' || k.tarball_date || ')',
                                     v.path || ' (' || v.tarball_date || ')',
                                     l.path || ' (' || l.tarball_date || ')') AS made_from,
-                    -- No builder for a word info table (retired): never
-                    -- buildable, whatever its old row says.
-                    COALESCE(d.builder = CASE d.role WHEN 'wmp' THEN $1 WHEN 'rit' THEN $2 END,
+                    -- No builder for a word or rack info table (both
+                    -- retired): never buildable, whatever its old row says.
+                    COALESCE(d.builder = CASE d.role WHEN 'wmp' THEN $1 END,
                              false) AS buildable,
                     d.state, d.sha256, d.bytes, d.build_target, d.error, d.attempts,
                     d.requested_at, d.built_at
@@ -4601,7 +4583,6 @@ async fn list_derived_data(
              ORDER BY d.state = 'built', d.requested_at DESC",
         )
         .bind(state.builders.wmp())
-        .bind(state.builders.rit())
         .fetch_all(&state.pool)
         .await?,
     ))
@@ -4656,6 +4637,14 @@ async fn retry_derived_data(
         )
         .with_field("role", "word info tables are retired and are not built"));
     }
+    // The same for a rack info table, retired the same way.
+    if body.role == "rit" {
+        return Err(AppError::bad_request(
+            "the rack info table is retired: this server no longer builds one, \
+             and no job waits for it, so there is nothing to retry",
+        )
+        .with_field("role", "rack info tables are retired and are not built"));
+    }
     // The reset and its audit row in one transaction: written after, a failed
     // insert left a build reset with no record of who reset it.
     let mut tx = state.pool.begin().await?;
@@ -4666,7 +4655,7 @@ async fn retry_derived_data(
            AND kwg_id = $4 AND klv_id IS NOT DISTINCT FROM $5 AND letterdist_id = $6
            -- A builder this version has: retried, any other row sat pending
            -- for good.
-           AND builder = CASE role WHEN 'wmp' THEN $7 WHEN 'rit' THEN $8 END",
+           AND builder = CASE role WHEN 'wmp' THEN $7 END",
     )
     .bind(&body.role)
     .bind(&body.name)
@@ -4675,7 +4664,6 @@ async fn retry_derived_data(
     .bind(body.klv_id)
     .bind(letterdist_id)
     .bind(state.builders.wmp())
-    .bind(state.builders.rit())
     .execute(&mut *tx)
     .await?
     .rows_affected();

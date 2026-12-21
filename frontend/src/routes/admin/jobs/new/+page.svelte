@@ -181,7 +181,7 @@
         : selectedConfig.num_plays < selectedConfig.num_plays_recorded
           ? `${selectedConfig.name} generates ${selectedConfig.num_plays} plays, so this job would store at most that many per rack rather than the ${selectedConfig.num_plays_recorded} it asks for.`
           : null;
-  // A leave job's player plays statically on equity with no rack info table.
+  // A leave job's player plays statically on equity.
   $: leaveConflict =
     jobType !== 'leave_generation' || !selectedConfig ? null : leavePlayerConflict(selectedConfig);
 
@@ -471,9 +471,7 @@
                 : 's'} recorded
             {:else}
               {config.name} — {config.num_plies > 0 ? `${config.num_plies}-ply sim` : 'static'}, by
-              {config.sort_strategy}{config.use_rit ? ', rack info table' : ''}{config.use_wordmap
-                ? ', wordmap'
-                : ''}
+              {config.sort_strategy}{config.use_wordmap ? ', wordmap' : ''}
             {/if}
           </option>
         {/each}

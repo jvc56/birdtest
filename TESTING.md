@@ -74,7 +74,7 @@ at tier 5 names a symptom.
 | 3 API | 253 | `backend/tests/`: `worker_api.rs` (52), `admin_api.rs` (59), `auth_routes.rs` (28), `worker_routes.rs` (24), `boundaries.rs` (18), `public_api.rs` (24), `admin_routes.rs` (16), `authz.rs` (7), `account.rs` (10), `auth_api.rs` (5), `finish.rs` (9), `fake_worker.rs` (1) |
 | 4 Contract | 17 | `routes::worker::contract_fixtures`, over 18 fixtures; MAGPIE checks its half in `test/contribute_test.c` |
 | 5 End-to-end | 23 | Playwright journeys `E-1`..`E-18` (`E-11` in three tests, `E-10`, `E-12` and `E-18` in two each) in `e2e/tests/*.spec.ts`, plus the `admin.setup.ts` sign-in they share; run by `e2e/run.sh` |
-| 6 MAGPIE smoke | 18 cases + 15 | `scripts/e2e_magpie.py`'s cases `M-1`..`M-7`, `M-9`..`M-19` against a real `magpie contribute` (natively via `scripts/e2e_magpie_native.sh`, or the nightly compose job); and 15 opt-in `#[ignore]` Rust tests that run the server's own MAGPIE (`MAGPIE_BIN`): `magpie_smoke.rs` (5), `magpie_leave.rs` (7), `magpie_routes.rs` (3) |
+| 6 MAGPIE smoke | 18 cases + 14 | `scripts/e2e_magpie.py`'s cases `M-1`..`M-7`, `M-9`..`M-19` against a real `magpie contribute` (natively via `scripts/e2e_magpie_native.sh`, or the nightly compose job); and 14 opt-in `#[ignore]` Rust tests that run the server's own MAGPIE (`MAGPIE_BIN`): `magpie_smoke.rs` (4), `magpie_leave.rs` (7), `magpie_routes.rs` (3) |
 
 The tier-2/3 split is by the ids a file proves; many tier-2 files also drive
 the router to reach a state, and several tier-3 files read the database
@@ -487,6 +487,14 @@ process environment, so no test mutates `std::env` under another.
   named for the role.
   *(Covered: `handler::tests::a_stored_use_wit_is_sent_to_a_worker_as_false`,
   `magpie::tests::builders_json_without_a_word_info_table_version_parses`,
+  `magpie::tests::builder_ids_are_role_and_version`.)*
+- `U-WIRE-9` The same for the rack info table, retired too: a request states
+  `use_rit: false` and `rit_name: null` whatever the config stores, both keys
+  kept, and `magpie builders` output parses with `rit_builder_version` or
+  without it (and without both retired keys), with no builder named for the
+  role.
+  *(Covered: `handler::tests::a_stored_use_rit_is_sent_to_a_worker_as_false`,
+  `magpie::tests::builders_json_without_a_rack_info_table_version_parses`,
   `magpie::tests::builder_ids_are_role_and_version`.)*
 
 ### `U-ROLL-*` — rollout search (`rollout_search.rs`)
@@ -1034,9 +1042,9 @@ Each entry's tests are the `describe` block named for its id.
   thousands separator ("1,000" reads as 1 and 000) — rather than sending it.
   *(Covered: `format.test.ts`.)*
 - `F-FMT-17` `leavePlayerConflict` names what job creation refuses of a leave
-  job's player -- simulating, sorting on anything but equity, a rack info
-  table, solving endgames -- before the submit, and accepts a static equity
-  player. *(Covered: `format.test.ts`.)*
+  job's player -- simulating, sorting on anything but equity, solving
+  endgames -- before the submit, and accepts a static equity player, with or
+  without the retired `use_rit` stored. *(Covered: `format.test.ts`.)*
 - `F-FMT-16` `computeTime` reads a contributor's compute time to the second
   in every unit that is not zero ("2m 13s", "5h 20m 13s", "3d 4h 5m 6s", "2y
   17d 1h", "0s"), and a dash for anything that is not a time. *(Covered:
@@ -2131,8 +2139,9 @@ job creation touches needs one caller here.
 - `I-JOB-14f` A leave job states no sim cutoff, and one sent is refused on the
   field; a bingo bonus it states is kept. *(Covered:
   `jobs::a_leave_job_takes_a_bingo_bonus_and_no_sim_cutoff`.)*
-- `I-JOB-14d` A leave job refuses a player that simulates, sorts on anything
-  but equity, or asks for a rack info table, naming the player field, and
+- `I-JOB-14d` A leave job refuses a player that simulates or sorts on anything
+  but equity, naming the player field (a stored `use_rit` is no reason: the
+  rack info table is retired), and
   leaves no job behind; a static equity player is accepted. A leave body is
   read as a leave config, though it names a `player_config_id` as an
   opening-rack body does. *(Covered:
@@ -2691,7 +2700,7 @@ import can be watched) and a per-test MinIO bucket.
   `input_data::only_server_read_roles_keep_their_bytes_and_the_schema_insists`,
   `inputdata::tests::only_server_read_roles_keep_their_bytes`.)*
 - `I-INPUT-8` `kwg`, `klv` and `winpct` rows carry an `object_key` and their bytes are in
-  the object store: the server builds wordmaps and rack info tables from the first two, and serves any of the three
+  the object store: the server builds wordmaps from the first, and serves any of the three
   to a worker that lacks the pinned file (`A-WORKER-31`). The key is the digest, so re-importing a tarball
   whose files have not changed uploads nothing. A row already known that names no object — a win% model
   imported before they were stored — names it once an import carrying the same bytes under any path has run, confirmed or not
@@ -2930,16 +2939,16 @@ MinIO.
   — two KLVs rather than two wordmap hashes, the conversion the server runs
   for every generation.)*
 
-### `I-DERIVED-*` — wordmaps and rack info tables (`derived.rs`)
+### `I-DERIVED-*` — wordmaps (`derived.rs`; the word and rack info tables are retired)
 
 - `I-DERIVED-1` A job whose players ask for a wordmap queues exactly one
   `derived_data` row per (lexicon, distribution), however many players share
-  the lexicon; one asking for a rack info table queues a `rit` row **and** the
-  `wmp` row it is built from. *(Covered:
-  `derived::a_shared_lexicon_queues_one_wordmap_and_a_table_queues_its_wordmap_too`.)*
-- `I-DERIVED-2` A leave-generation job queues a wordmap and never a table.
-  *(Covered: `derived::a_leave_job_queues_its_wordmap_and_never_a_table`,
-  including when a player on the same lexicon elsewhere asks for a table; and
+  the lexicon; one with `use_rit` stored and no wordmap asked for queues
+  nothing. *(Covered:
+  `derived::a_shared_lexicon_queues_one_wordmap_and_a_stored_use_rit_queues_nothing`.)*
+- `I-DERIVED-2` A leave-generation job queues a wordmap and nothing else.
+  *(Covered: `derived::a_leave_job_queues_its_wordmap_and_nothing_else`,
+  including when a player on the same lexicon elsewhere has `use_rit` stored; and
   as a precondition by every leave-job fixture in `leave_gen.rs` and
   `leave_generation.rs`, which asserts `derived_ready(job) == 1`.)*
 - `I-DERIVED-3` A job with any unbuilt derived file is not dispatched, and the
@@ -2978,11 +2987,16 @@ MinIO.
   A stalled input fetch ends after five minutes and is recorded as a failure
   (checked by hand against a listener that never answers: 300 s, the row back
   to `pending`; it used to hold the builder task for good).
-- `I-DERIVED-8` A claim's `derived` entries name the table by
-  `<lexicon>.<leaves>`, and two jobs on one lexicon with different leaves get
-  two different names and two different hashes. *(Covered:
-  `derived::two_jobs_on_one_lexicon_with_different_leaves_get_their_own_table`,
-  `worker_api::a_rack_info_table_is_pinned_under_its_pairs_name`.)*
+- `I-DERIVED-8` The rack info table is retired. A player with `use_rit`
+  stored needs no table for it: the job needs, queues and pins its wordmap
+  alone, and a claim states `use_rit: false` and `rit_name: null` for both
+  players. Rows of role `rit` left from before -- built, pending, failed,
+  building past its lease -- are inert: no builder takes one, none gates the
+  job, and none is changed. *(Covered:
+  `derived::a_stored_use_rit_needs_no_rack_info_table_and_is_assigned_false`,
+  `worker_api::a_stored_use_rit_pins_no_rack_info_table`; against a real
+  contributor, `M-10`.)* (Until December 2026 it said a claim named the table
+  by `<lexicon>.<leaves>`.)
 - `I-DERIVED-9` Each player's derived files come from that player's own rows:
   two players on one lexicon share a wordmap, two on different lexicons get one
   each. Nothing is shared between players, so this ought to fall out of the
@@ -3575,16 +3589,17 @@ below.
   with the account held, the delete waits holding none of its reset links.
   *(Covered: `admin_api::deleting_an_account_locks_it_before_its_rows`.)*
   (Thirty-second audit.)
-- `A-ADMIN-23` A job that needs a wordmap or a rack info table, on a
-  distribution with more than two blanks (`english_super`), is refused at
-  creation: MAGPIE builds neither for more than two and aborts, so the job
-  never dispatched. The same job without them is created. *(Covered:
+- `A-ADMIN-23` A job that needs a wordmap, on a distribution with more than
+  two blanks (`english_super`), is refused at creation: MAGPIE builds none for
+  more than two and aborts, so the job never dispatched. The same job without
+  one is created, and so is one whose player has `use_wit` or `use_rit`
+  stored, which queues nothing. *(Covered:
   `admin_api::a_wordmap_on_a_distribution_with_more_than_two_blanks_is_refused`.)*
   (Thirty-second audit.)
 - `A-ADMIN-24` Retry resets the one failed build it names, by builder and by
   the files it is built from; it reset every failed row of that role and name,
-  other builders' included. A word info table's row (retired; one left from
-  before) is listed, not buildable, and Retry refuses it with a `400` that
+  other builders' included. A word or rack info table's row (both retired;
+  one left from before) is listed, not buildable, and Retry refuses it with a `400` that
   says so, leaving the row as it was. *(Covered:
   `admin_api::a_retry_resets_only_the_build_it_names`.)* (Thirty-second audit.)
 - `A-ADMIN-25` A player config solves the endgame and the pre-endgame exactly
@@ -4577,13 +4592,13 @@ surfacing the mismatch as a red build rather than as a dead job in production.
   concurrency check from `I-SCHED-13`, against the real client. *(Covered:
   `case_concurrent` — every task its own seed, the seeds tiling the space with
   no gap, each worker's claims its own.)*
-- `M-10` A job with `use_rit` dispatches only once its table is built, and a
-  real `magpie contribute` builds a table whose hash matches the server's and
-  plays with it. *(Covered: `case_rack_info_table`, on MAGPIE's two-letter test
-  lexicon and distribution (`CSW21_ab`, `english_ab`), so the table is small
-  and quick rather than 1.9 GB. From MAGPIE 0.2.0 a second worker, whose
-  leaves are not the job's, fetches them and builds the same table from the
-  fetched file, beside it in `data/birdtest/` and not in its own lexica.)*
+- `M-10` The rack info table is retired: a job whose players have `use_rit`
+  stored and a wordmap queues the wordmap alone, and a real
+  `magpie contribute` plays it and builds no table. Holds on a MAGPIE that
+  still has the table and on one that has dropped it. *(Covered:
+  `case_rack_info_table_retired`, on MAGPIE's two-letter test lexicon and
+  distribution (`CSW21_ab`, `english_ab`).)* (Until December 2026 it built a
+  table and checked its hash against the server's.)
 - `M-11` A worker whose derived file does not match declines with
   `derived_mismatch` and both digests reach `worker_data_gaps`. *(Covered:
   `case_derived_mismatch`: the server's recorded wordmap hash is made one this
@@ -4633,9 +4648,9 @@ surfacing the mismatch as a red build rather than as a dead job in production.
   that started a task also prints how long it took ("finished task #N: … in
   …"). *(Covered: `case_movegen_budget`, one task each.)*
 - `M-19` The tables are a best attempt: a worker whose `diskreserve` no disk
-  can leave free, on a games job whose players ask for a wordmap and a rack
-  info table, says it is skipping both, builds neither, plays its two tasks
-  without them, and reports `derived_skipped` `["rit","wmp"]` on both claims,
+  can leave free, on a games job whose players ask for a wordmap, says it is
+  skipping it, builds none, plays its two tasks without it, and reports
+  `derived_skipped` `["wmp"]` on both claims,
   which the admin's skipped-tables view counts. *(Covered:
   `case_best_attempt_tables`.)*
 - `M-13` The word info table is retired: a job whose player has `use_wit`

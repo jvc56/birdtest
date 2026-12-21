@@ -386,22 +386,23 @@ describe('F-FMT-15 parseTargetRackCounts', () => {
 describe('F-FMT-17 leavePlayerConflict', () => {
   const player = { name: 'static', num_plies: 0, sort_strategy: 'equity', use_rit: false };
 
-  it('accepts a static player that sorts on equity with no rack info table', () => {
+  it('accepts a static player that sorts on equity', () => {
     expect(leavePlayerConflict(player)).toBeNull();
+    // A stored use_rit is no conflict: the rack info table is retired.
+    const withRit = { ...player, use_rit: true };
+    expect(leavePlayerConflict(withRit)).toBeNull();
   });
 
   it('names everything job creation would refuse', () => {
     expect(leavePlayerConflict({ ...player, num_plies: 1 })).toBe(
-      'static simulates 1 ply; leave generation plays statically on equity, without a rack info table ' +
-        'or endgame solving.'
+      'static simulates 1 ply; leave generation plays statically on equity, without endgame solving.'
     );
-    expect(leavePlayerConflict({ ...player, num_plies: 2, sort_strategy: 'score', use_rit: true })).toBe(
-      'static simulates 2 plies, sorts on score and asks for a rack info table; leave generation ' +
-        'plays statically on equity, without a rack info table or endgame solving.'
+    expect(leavePlayerConflict({ ...player, num_plies: 2, sort_strategy: 'score' })).toBe(
+      'static simulates 2 plies and sorts on score; leave generation plays statically on equity, ' +
+        'without endgame solving.'
     );
     expect(leavePlayerConflict({ ...player, endgame_plies: 6 })).toBe(
-      'static solves endgames; leave generation plays statically on equity, without a rack info ' +
-        'table or endgame solving.'
+      'static solves endgames; leave generation plays statically on equity, without endgame solving.'
     );
     expect(leavePlayerConflict({ ...player, endgame_plies: 0 })).toBeNull();
   });

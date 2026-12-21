@@ -1,6 +1,6 @@
 //! Tier 6: the server's own MAGPIE, run for real.
 //!
-//! The server builds every wordmap, rack info table and leave-generation KLV
+//! The server builds every wordmap and leave-generation KLV
 //! with a pinned MAGPIE, so the things worth checking here are the ones no
 //! amount of Rust-side testing can reach: that a scratch directory laid out by
 //! `magpie.rs` is one MAGPIE will actually run in, that the conversions this
@@ -56,13 +56,15 @@ async fn the_binary_reports_its_builders() {
     assert!(!builders.magpie_version.is_empty());
     assert!(!builders.build_target.is_empty());
     assert!(builders.wmp_builder_version >= 1);
-    assert!(builders.rit_builder_version >= 1);
     assert!(builders.klv_builder_version >= 1);
     assert_eq!(builders.wmp(), format!("wmp-{}", builders.wmp_builder_version));
     // `wit_builder_version` is not asserted: the word info table is retired,
     // and a MAGPIE that still prints the key and one that no longer does both
     // parse (the unit test in `magpie.rs` pins the second shape).
+    // Nor `rit_builder_version`, for the same reason: the rack info table is
+    // retired too.
     assert!(builders.for_role("wit").is_err(), "no builder for a retired role");
+    assert!(builders.for_role("rit").is_err(), "no builder for a retired role");
 }
 
 /// Generation 0's zeroed KLV: every leave worth exactly nothing, built from the
@@ -130,46 +132,6 @@ async fn a_generations_klv_is_built_from_its_rack_equities() {
         err.message.contains("full racks"),
         "the refusal should name what is missing: {}",
         err.message
-    );
-}
-
-/// A wordmap, and a rack info table named for its (lexicon, leaves) pair.
-///
-/// The pair naming is the point. `klvwmp2rit` used to load the KLV and the
-/// wordmap under the output's name, which forced a table to borrow one of
-/// theirs and left birdtest no way to say which pair a file was for — so CSW24
-/// with its own leaves and CSW24 with Quackle's would both have been
-/// `CSW24.rit`. This passes the three names separately.
-///
-/// Uses MAGPIE's own two-letter test lexicon: a table for a real distribution
-/// is 1.9 GB whatever the lexicon, because it is sized by the rack space.
-#[tokio::test]
-#[ignore]
-async fn a_rack_info_table_is_built_for_a_named_pair() {
-    let magpie = magpie();
-    let root = std::env::var("MAGPIE_ROOT").unwrap_or_else(|_| "../MAGPIE".to_string());
-    let testdata = std::path::Path::new(&root).join("testdata");
-    let kwg = tokio::fs::read(testdata.join("lexica/CSW21_ab.kwg"))
-        .await
-        .expect("MAGPIE's CSW21_ab.kwg; set MAGPIE_ROOT");
-    let klv = tokio::fs::read(testdata.join("lexica/CSW21_ab.klv2")).await.unwrap();
-    let ld = tokio::fs::read(testdata.join("letterdistributions/english_ab.csv")).await.unwrap();
-
-    let scratch = ScratchData::empty().await.unwrap();
-    scratch.write("letterdistributions", "english_ab", ".csv", &ld).await.unwrap();
-    scratch.write("lexica", "CSW21_ab", ".kwg", &kwg).await.unwrap();
-    scratch.write("lexica", "quackle", ".klv2", &klv).await.unwrap();
-
-    magpie.convert(&scratch, "dawg2wordmap", "CSW21_ab", "english_ab").await.unwrap();
-    assert!(scratch.lexicon_path("CSW21_ab", ".wmp").exists());
-
-    magpie
-        .convert_rack_info_table(&scratch, "CSW21_ab.quackle", "english_ab", "quackle", "CSW21_ab")
-        .await
-        .expect("klvwmp2rit with separate input names");
-    assert!(
-        scratch.lexicon_path("CSW21_ab.quackle", ".rit").exists(),
-        "the table is named for its pair, not for either input"
     );
 }
 

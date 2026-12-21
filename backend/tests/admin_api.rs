@@ -1257,8 +1257,8 @@ async fn a_player_config_and_a_job_state_every_setting_a_task_needs() {
         ("num_plies_recorded", json!(2)),
         ("movegen_margin", json!(5.0)),
         ("use_wordmap", json!(true)),
-        ("use_rit", json!(true)),
-        // Retired: off unless a config still states it.
+        // Both retired: off unless a config still states them.
+        ("use_rit", json!(false)),
         ("use_wit", json!(false)),
         ("max_iterations", json!(null)),
         ("threshold", json!(null)),
@@ -1649,13 +1649,11 @@ async fn a_finish_check_overtaken_by_a_purge_does_not_complete_the_job() {
     assert_eq!(status(&db).await, "completed");
 }
 
-/// A rack info table carries precomputed leave values that move generation uses
-/// in place of the leaves a job pins, which is why it was refused outright
-/// until the server could build the table for a config's own (lexicon, leaves)
-/// pair and pin its hash. Both values are accepted now; what stops a wrong
-/// table being used is the hash and the dispatch gate, not this validator.
+/// `use_rit` and `use_wit` are retired: MAGPIE is dropping both tables, and
+/// neither setting has an effect. Each is still accepted, stored and returned
+/// as given, and is off when nothing says.
 #[tokio::test]
-async fn a_player_config_may_ask_for_a_rack_info_table() {
+async fn a_player_config_may_still_state_the_retired_tables() {
     let db = TestDb::new().await;
     let state = db.state().await;
     let app = birdtest::app(state.clone());
@@ -1672,23 +1670,18 @@ async fn a_player_config_may_ask_for_a_rack_info_table() {
         }))
         .await;
         assert_eq!(status, StatusCode::CREATED, "use_rit {use_rit}: {response}");
-        // Stored, not merely accepted. While the answer was always "no" the
-        // insert bound a literal `false`, so lifting the refusal without this
-        // would have produced configs that asked for a table and were written
-        // as not wanting one -- silently, and only visible as a job that never
-        // loaded the table it was created for.
+        // Stored as given, with no effect.
         assert_eq!(response["use_rit"], use_rit, "{response}");
     }
 
-    // Absent means yes, as the form has it: a config that does not say gets a
-    // table, and says so in what is stored.
+    // Absent means no: the table is retired.
     let (status, response) = player_config(&app, &headers, json!({
         "name": "static-rit-absent", "recorder_type": "best",
         "kwg_id": kwg, "klv_id": klv, "num_plays_recorded": 1,
     }))
     .await;
     assert_eq!(status, StatusCode::CREATED, "{response}");
-    assert_eq!(response["use_rit"], json!(true), "{response}");
+    assert_eq!(response["use_rit"], json!(false), "{response}");
 
     // `use_wit` is retired and has no effect: off when nothing says, and
     // still accepted, stored and returned as given.
@@ -1700,15 +1693,6 @@ async fn a_player_config_may_ask_for_a_rack_info_table() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{response}");
     assert_eq!(response["use_wit"], json!(true), "{response}");
-
-    // The table travels under the pair's name, not the lexicon's. That is what
-    // keeps NWL23-with-CSW21-leaves -- a configuration birdtest accepts on
-    // purpose -- from loading NWL23's own table and ranking every full rack on
-    // leaves the job did not pin.
-    assert_eq!(
-        birdtest::derived::rack_info_table_name("NWL23", "CSW21"),
-        "NWL23.CSW21"
-    );
 }
 
 /// Bug: reclamation is lazy and runs when a worker asks for work from the
@@ -2386,9 +2370,8 @@ async fn deleting_an_account_locks_it_before_its_rows() {
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
 }
 
-/// A-ADMIN-23: MAGPIE builds a wordmap, and so a rack info table, for at most
-/// two blanks, and aborts on more. A job whose players use either, on a
-/// distribution with three blanks, was created, its build failed three
+/// A-ADMIN-23: MAGPIE builds a wordmap for at most two blanks, and aborts on
+/// more. A job whose players use one, on a distribution with three blanks, was created, its build failed three
 /// times, and it never dispatched, with nothing on its page to say why. It is
 /// refused; the same job without a wordmap is not.
 #[tokio::test]
@@ -2420,8 +2403,7 @@ async fn a_wordmap_on_a_distribution_with_more_than_two_blanks_is_refused() {
     for (name, use_wordmap) in [("with-wordmap", true), ("without", false)] {
         let (status, player) = player_config(&app, &headers, json!({
             "name": name, "recorder_type": "best", "kwg_id": kwg, "klv_id": klv,
-            // A table is built from a wordmap, so "without" goes without both.
-            "use_wordmap": use_wordmap, "use_rit": use_wordmap, "num_plays_recorded": 1,
+            "use_wordmap": use_wordmap, "use_rit": false, "num_plays_recorded": 1,
         })).await;
         assert_eq!(status, StatusCode::CREATED, "{player}");
         players.push(player["id"].clone());
@@ -2441,7 +2423,7 @@ async fn a_wordmap_on_a_distribution_with_more_than_two_blanks_is_refused() {
         sqlx::query_scalar("SELECT COUNT(*) FROM derived_data").fetch_one(&db.pool).await.unwrap();
     assert_eq!((jobs, queued), (0, 0), "nothing is created or queued");
 
-    // Without either, the job is created.
+    // Without one, the job is created.
     let (status, body) = send(&app, post_json("/api/admin/jobs", &headers, job(&players[1]))).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
 
@@ -2458,6 +2440,19 @@ async fn a_wordmap_on_a_distribution_with_more_than_two_blanks_is_refused() {
     let queued: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM derived_data").fetch_one(&db.pool).await.unwrap();
     assert_eq!(queued, 0, "no word info table is queued");
+
+    // Nor is a stored `use_rit`: the rack info table is retired too.
+    let (status, player) = player_config(&app, &headers, json!({
+        "name": "with-rit-stored", "recorder_type": "best", "kwg_id": kwg, "klv_id": klv,
+        "use_wordmap": false, "use_rit": true, "num_plays_recorded": 1,
+    })).await;
+    assert_eq!(status, StatusCode::CREATED, "{player}");
+    assert_eq!(player["use_rit"], json!(true), "{player}");
+    let (status, body) = send(&app, post_json("/api/admin/jobs", &headers, job(&player["id"]))).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let queued: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM derived_data").fetch_one(&db.pool).await.unwrap();
+    assert_eq!(queued, 0, "no rack info table is queued");
 }
 
 /// A-ADMIN-24: Retry resets the one failed build it names. Rows can share a
@@ -2555,6 +2550,37 @@ async fn a_retry_resets_only_the_build_it_names() {
             .await
             .unwrap();
     assert_eq!(wit_state, ("failed".to_string(), 3));
+
+    // The same for a rack info table, retired the same way, under the
+    // builder the pinned MAGPIE may still name.
+    let klv = db.input_data("klv", "NWL23").await;
+    sqlx::query(
+        "INSERT INTO derived_data (role, name, builder, kwg_id, klv_id, letterdist_id, state,
+                                   attempts, error)
+         VALUES ('rit', 'NWL23.NWL23', 'rit-1', $1, $2, $3, 'failed', 3, 'gone')",
+    )
+    .bind(kwg)
+    .bind(klv)
+    .bind(ld)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let (status, list) = send(&app, get_request("/api/admin/derived-data", &owned)).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    let row = list.as_array().unwrap().iter().find(|r| r["role"] == "rit").unwrap().clone();
+    assert_eq!(row["buildable"], json!(false), "{row}");
+    let (status, body) = send(&app, post_json("/api/admin/derived-data/retry", &headers, json!({
+        "role": row["role"], "name": row["name"], "builder": row["builder"],
+        "kwg_id": row["kwg_id"], "klv_id": row["klv_id"], "letterdist_id": row["letterdist_id"],
+    }))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.to_string().contains("retired"), "{body}");
+    let rit_state: (String, i32) =
+        sqlx::query_as("SELECT state, attempts FROM derived_data WHERE role = 'rit'")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(rit_state, ("failed".to_string(), 3));
 }
 
 /// I-SCHED-3c: a job with nothing to hand out does not set a newcomer's

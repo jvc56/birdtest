@@ -195,6 +195,10 @@ pub struct PlayerConfig {
     /// for no budget. Sent to MAGPIE as `movegens_per_move` (its -mb1/-mb2).
     pub movegens_per_move: Option<i64>,
     pub use_wordmap: bool,
+    /// Retired, with no effect. It asked for MAGPIE's rack info table, which
+    /// MAGPIE is dropping (sims no faster, the same moves): no table is built
+    /// or pinned for it, and every assignment says `use_rit: false`. Still
+    /// stored as given and returned by the read APIs.
     pub use_rit: bool,
     /// Retired, with no effect. It asked for MAGPIE's word info table, which
     /// MAGPIE is dropping (no speedup, the same moves): no table is built or
@@ -365,7 +369,7 @@ pub struct LeaveConfig {
     /// The player the leave-generating bot plays as, in both seats. Its lexicon
     /// and wordmap setting are the job's; its leaves are never loaded, since
     /// every generation plays the server's KLV. Job creation holds it to static
-    /// equity play without a rack info table.
+    /// equity play.
     pub player_config_id: Uuid,
     pub num_iterations: i32,
     /// The occurrence target every rack must reach before each generation

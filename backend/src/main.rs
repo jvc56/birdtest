@@ -59,8 +59,8 @@ async fn main() -> Result<()> {
 
     let cfg = Arc::new(config::Config::from_env()?);
 
-    // Before anything else: the server builds every wordmap, rack info table
-    // and leave-generation KLV with this binary, and records the builder
+    // Before anything else: the server builds every wordmap and
+    // leave-generation KLV with this binary, and records the builder
     // version beside each hash. An image without a working MAGPIE can dispatch
     // nothing that needs one, so it fails here rather than on the first job an
     // admin creates.
@@ -90,7 +90,6 @@ async fn main() -> Result<()> {
         version = %builders.magpie_version,
         target = %builders.build_target,
         wmp = %builders.wmp(),
-        rit = %builders.rit(),
         klv = %builders.klv(),
         "pinned MAGPIE"
     );

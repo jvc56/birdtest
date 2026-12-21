@@ -212,9 +212,9 @@ Job creation parses the pinned distribution as every claim will, and refuses
 one the server or MAGPIE cannot use: in particular one with more letters than
 MAGPIE's `MAX_ALPHABET_SIZE` (50), which MAGPIE now refuses too and used to load
 past the end of every per-letter array. It also refuses a job that needs a
-wordmap or a rack info table on a distribution with more than two blanks
-(`english_super`): MAGPIE aborts building either (`wmp_maker.c`), so such a
-job's build failed three times and it never dispatched.
+wordmap on a distribution with more than two blanks (`english_super`): MAGPIE
+aborts building one (`wmp_maker.c`), so such a job's build failed three times
+and it never dispatched.
 
 #### Two generate/report pairs on the player config
 
@@ -4383,8 +4383,8 @@ MAGPIE's per-player settings, where `N` is 1 or 2:
 | `time_limit_secs` | `-tlN` | 0 for a simmer: no limit, so the iteration budget decides |
 | `movegens_per_move` | `-mbN` | The move generations the player may spend choosing one move -- its inference, simulation and solving together -- or null for no budget. Stated by every player, null included: MAGPIE refuses a player that leaves it out. When it is spent the player plays its best move so far; unlike a time limit it is the same work on any machine (`UPDATES_PLAN_2026-10-12.md`) |
 | `use_wordmap` | `-wN` | applied directly against `players_data`, not `-wN`'s own arg parsing, and **before** the task's lexicon loads, which is when MAGPIE decides whether to load a wordmap |
-| `use_rit` | — | applied against `players_data` the same way, and **before** the lexicon loads |
-| `rit_name` | — | The name to load the table under, `<lexicon>.<leaves>`. A table stores precomputed leave values, so it belongs to the pair rather than the lexicon; the server pins a hash for this exact name (see [Wordmap and rack info table provenance](#wordmap-and-rack-info-table-provenance)) |
+| `use_rit` | `-ritN` | Retired: always `false`, whatever the player config stores, and the server pins no `rit` entry. The key is kept for older clients, which apply it against `players_data` before the lexicon loads; a MAGPIE that has dropped the rack info table accepts and ignores it |
+| `rit_name` | — | Retired with `use_rit`: always `null`, the key kept. It named the table `<lexicon>.<leaves>`, since a table belonged to a (lexicon, leaves) pair |
 | `use_wit` | `-witN` | Retired: always `false`, whatever the player config stores, and the server pins no `wit` entry. The key is kept for older clients, which apply it as they do `use_rit`; a MAGPIE that has dropped the word info table accepts and ignores it |
 | `min_play_iterations` | `-miN` | |
 | `threshold` | `-thN` | `'none'` \| `'gk16'` |
@@ -4452,7 +4452,8 @@ a new MAGPIE setting has a table it visibly is not in.
 | Letter distribution (`-ld`), board layout (`-bdn`), variant (`-var`) | Yes | Required on every request; the two files are pinned by digest |
 | Board size and rack size (`BOARD_DIM`, `RACK_SIZE` — compile-time, `make magpie BOARD_DIM=… RACK_SIZE=…`) | Yes — another rack size draws other racks and scores every bingo differently | Stated in every claim (`board_dim`, `rack_size`); a build other than 15 and 7 is sent an `unsupported_build` shutdown and handed nothing |
 | Win% model (`-winpct`) | For simmers | From whichever player states one; pinned by digest |
-| Wordmap (`-w1`/`-w2`), rack info table (`-rit*`) | They must not — but a stale or mismatched file does | Flags stated per player and set *before* the lexical load; the file's bytes must match the hash the server built, or the task is declined. A table is loaded by its pair's name, never the lexicon's |
+| Wordmap (`-w1`/`-w2`) | It must not — but a stale or mismatched file does | Flags stated per player and set *before* the lexical load; the file's bytes must match the hash the server built, or the task is declined |
+| Rack info table (`-rit*`) | It must not — but a mismatched one reranks full racks on other leaves | Retired, and never loaded: every request states `use_rit: false` and `rit_name: null` for each player (whatever its config stores), set *before* the lexical load, and no `rit` file is built or pinned |
 | Word info table (`-wit*`) | It must not — but a stale one prunes legal plays | Retired, and never loaded: every request states `use_wit: false` for each player (whatever its config stores), set *before* the lexical load, and no `wit` file is built or pinned |
 | Recorder (`-r*`), sort (`-s*`) | The recorder only for an opening-rack static analysis (autoplay generates with its own, `config.c` `impl_move_gen` being the only reader); the sort, yes | Required per player |
 | Plies, candidate plays, iterations, minimum play iterations, stopping condition, time limit, threshold, sampling rule, inference and its margin, utility weights (`-pl*`, `-np*`, `-i*`, `-mi*`, `-sc*`, `-tl*`, `-th*`, `-sa*`, `-si*`, `-im*`, `-uwin*`, `-uspread*`, `-uspreadscale*`) | Yes | `num_plies` and `num_plays` required of every player, the rest of every simmer; all reset to MAGPIE's defaults first. An opening-rack task copies the player's into the run-wide settings `impl_move_gen` and `impl_sim` read, and forces inference off (there is no previous play, and `game_history` is whatever the contributor last loaded). A time limit must be 0 |
@@ -4613,6 +4614,18 @@ the two aggregates plus the pentanomial, with a pairs job's test computed from t
 pentanomial and the divergent counts kept only as a diagnostic.
 
 ### Wordmap and rack info table provenance
+
+**The rack info table is retired too** (December 2026). MAGPIE measured sims
+no faster with it -- within a percent or two at 1 and 18 threads -- and is
+removing it, its `convert klvwmp2rit` and, later, `rit_builder_version` from
+`builders`. As for the word info table: no job needs one whatever its players'
+stored `use_rit`; none is queued, built, waited for or pinned; every request
+states `use_rit: false` and `rit_name: null`, keys kept for older clients;
+`use_rit` is still accepted, stored and returned (absent: false) with no
+effect; old `rit` rows in `derived_data` have no builder, so they are never
+built, leased or retried, and the derived-data page marks them retired; and
+`"rit"` is still accepted in a result's `derived_skipped`. What follows about
+rack info tables is how they were handled until then.
 
 The word info table (`use_wit`, role `wit`) went through everything below the
 way a wordmap does, from 2026-10 until MAGPIE retired it (no speedup, the same
@@ -5896,20 +5909,18 @@ contributor's hardware, so the iteration budget bounds it instead. And it must
 generate at least two candidates (`num_plays`): autoplay's move list holds
 `num_plays` plays, and with one MAGPIE plays it without simulating, every turn
 -- the other way to a "simmer" that plays statically (thirty-third audit, pass 3). `use_rit` is
-accepted: a rack info table carries precomputed leave values that move
-generation uses in place of the leaves the config pins, which is why it was
-refused until the server could build the table for this exact (lexicon, leaves)
-pair and pin its hash. A job whose players ask for one is not dispatched until
-it is built.
+accepted, stored and returned, with no effect: the rack info table is retired
+(see [Wordmap and rack info table
+provenance](#wordmap-and-rack-info-table-provenance)).
 
 Whatever the body leaves out is filled from MAGPIE's defaults
 (`backend/src/magpie_defaults.rs`) before the row is written, so the stored config
 is exactly what every request built from it states: `sort_strategy` (`equity`),
 `num_plies` (0, static), `num_plays` (100), `num_plies_recorded` (2),
-`movegen_margin` (5), `use_wordmap` and `use_rit` (both true -- the two
-defaults that are birdtest's rather than MAGPIE's: each is a large speedup,
-workers build their own on demand, and the admin form has both checked; a rack
-info table costs a contributor about 1.9 GB of disk and of memory), and for a simmer every simulation
+`movegen_margin` (5), `use_wordmap` (true -- a default that is birdtest's
+rather than MAGPIE's: a wordmap is a large speedup, workers build their own on
+demand, and the admin form has it checked), `use_rit` and `use_wit` (false:
+both retired), and for a simmer every simulation
 setting. A static player may not set a simulation setting at all — nothing would
 read it — and a CHECK on the table holds the two sets apart. `num_plays` is not a
 simulation setting: an opening-rack analysis sizes its move list from it,
@@ -6004,13 +6015,13 @@ Beyond role matching, creation enforces seven rules the schema cannot express:
   capture on change the games. Refused, naming the player. The two players may
   record different numbers: each captured position names its mover and is kept
   to that player's `num_plays_recorded` and `num_plies_recorded`.
-- **A leave job's player plays statically on equity, with no rack info table.**
+- **A leave job's player plays statically on equity.**
   A generation's leave values are the mean equity of the racks the bot drew, as
   MAGPIE's `leavegen` computes them: a simmer ranks on something else and plays
-  orders of magnitude slower, a score sort ignores the very leaves each
-  generation feeds back, and a rack info table caches the values of one KLV
-  where every generation plays a new one. `num_plies > 0`, a `sort_strategy`
-  other than `equity` and `use_rit` are each refused, naming the player. Its
+  orders of magnitude slower, and a score sort ignores the very leaves each
+  generation feeds back. `num_plies > 0` and a `sort_strategy` other than
+  `equity` are each refused, naming the player. (A stored `use_rit` was refused
+  too, until the rack info table was retired; it asks for nothing now.) Its
   lexicon must be a `kwg` the job's distribution can spell; its leaves are not
   checked, because they are never loaded — every generation plays the server's
   KLV — and they, with any win% model, are left out of the job's

@@ -37,8 +37,8 @@ pub struct TaskClaim {
     /// the job's template rather than queried per claim: the set is fixed when
     /// the job is created.
     pub expected_data: std::sync::Arc<Vec<ExpectedFile>>,
-    /// The wordmap and rack info table hashes this job's tasks must reproduce.
-    /// Empty for a job whose players ask for neither.
+    /// The wordmap hashes this job's tasks must reproduce. Empty for a job
+    /// whose players ask for none.
     pub derived_data: std::sync::Arc<Vec<crate::derived::ExpectedDerived>>,
     /// What the worker calls the job when it says what it is running: its
     /// name, or for a job created without one its type and the start of its

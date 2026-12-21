@@ -2478,7 +2478,7 @@ async fn a_pools_residuals_are_the_ones_its_latest_fit_stored() {
 }
 
 // ---------------------------------------------------------------------------
-// Derived files: wordmaps and rack info tables
+// Derived files: wordmaps (the rack info table is retired)
 // ---------------------------------------------------------------------------
 
 /// An identity the claim endpoint recognises, without having to be handed a
@@ -2494,7 +2494,8 @@ async fn registered_worker(db: &TestDb) -> String {
     uuid.to_string()
 }
 
-/// A player config that asks for a wordmap and, optionally, a rack info table.
+/// A player config that asks for a wordmap, with `use_rit` stored as given
+/// (retired: it asks for nothing).
 /// Written with plain SQL like every other builder here: what is under test is
 /// dispatch, not the validator.
 ///
@@ -2546,8 +2547,7 @@ async fn job_between(db: &TestDb, p1: Uuid, p2: Uuid) -> Uuid {
     job
 }
 
-/// The gate. A wordmap and a rack info table are built on the contributor's own
-/// machine, and what makes that checkable is the hash the server publishes —
+/// The gate. A wordmap is built on the contributor's own machine, and what makes that checkable is the hash the server publishes —
 /// so a job whose hash does not exist yet must not be handed out. Dispatching
 /// early would carry no hash for a file its player asks for, which MAGPIE
 /// refuses (`derived_mismatch`), setting the job aside for the run on every
@@ -2689,14 +2689,12 @@ async fn a_failed_derived_build_keeps_a_job_undispatched() {
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
 }
 
-/// A rack info table belongs to a (lexicon, leaves) pair, not to a lexicon,
-/// because it stores precomputed leave values that move generation uses in
-/// place of the loaded KLV. MAGPIE's CLI finds one by lexicon name alone, which
-/// is how a player pinning NWL23 words and CSW21 leaves — a pairing birdtest
-/// accepts on purpose — would have ranked every full rack on NWL23's leaves.
-/// The claim names the pair, so that is not expressible.
+/// The rack info table is retired: a player with `use_rit` stored needs no
+/// table. The claim pins only the shared wordmap, and the task request tells
+/// both players `use_rit: false` and `rit_name: null` -- the keys kept, for
+/// the MAGPIE clients that read them.
 #[tokio::test]
-async fn a_rack_info_table_is_pinned_under_its_pairs_name() {
+async fn a_stored_use_rit_pins_no_rack_info_table() {
     let db = TestDb::new().await;
     let app = birdtest::app(db.state().await);
     let kwg = db.input_data("kwg", "NWL23").await;
@@ -2704,22 +2702,21 @@ async fn a_rack_info_table_is_pinned_under_its_pairs_name() {
     let p2 = deriving_player(&db, "rit-p2", kwg, db.input_data("klv", "NWL23").await, false).await;
     let job = job_between(&db, p1, p2).await;
 
-    // One wordmap for the shared lexicon, and one table for p1's pair. p1 asks
-    // for the table; the wordmap it is built from is needed either way.
-    assert_eq!(db.derived_ready(job).await, 2);
+    // One wordmap for the shared lexicon, and nothing for p1's stored use_rit.
+    assert_eq!(db.derived_ready(job).await, 1);
 
     let (status, body) = claim_as(&app, &registered_worker(&db).await).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let derived = body["expected_data"]["derived"].as_array().expect("derived");
-    let rit = derived.iter().find(|d| d["role"] == "rit").expect("a rit entry");
-    assert_eq!(rit["name"], "NWL23.CSW21", "{body}");
-    assert_eq!(rit["builder"], "rit-1");
+    let roles: Vec<&str> = derived.iter().map(|d| d["role"].as_str().unwrap()).collect();
+    assert_eq!(roles, ["wmp"], "{body}");
 
-    // And the task request names the same file, so the worker loads what the
-    // server pinned rather than inferring a name from the lexicon.
     let request = &body["task_request"];
-    assert_eq!(request["player1"]["rit_name"], "NWL23.CSW21", "{body}");
-    assert!(request["player2"]["rit_name"].is_null(), "{body}");
+    for seat in ["player1", "player2"] {
+        assert_eq!(request[seat]["use_rit"], json!(false), "{body}");
+        assert!(request[seat].as_object().unwrap().contains_key("rit_name"), "{body}");
+        assert!(request[seat]["rit_name"].is_null(), "{body}");
+    }
 }
 
 /// A worker that built the file and got different bytes hands the claim back

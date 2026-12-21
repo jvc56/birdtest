@@ -133,7 +133,9 @@ pub fn test_builders() -> birdtest::magpie::Builders {
         magpie_version: "0.1.3".into(),
         build_target: "nehalem".into(),
         wmp_builder_version: 1,
-        rit_builder_version: 1,
+        // What the pinned MAGPIE still prints; nothing reads it (the rack
+        // info table is retired).
+        rit_builder_version: Some(1),
         klv_builder_version: 1,
         // What the pinned MAGPIE still prints; nothing reads it (the word
         // info table is retired).
@@ -311,8 +313,7 @@ impl TestDb {
         }
     }
 
-    /// Marks every wordmap and rack info table this job needs as built, with a
-    /// made-up hash.
+    /// Marks every wordmap this job needs as built, with a made-up hash.
     ///
     /// A job whose derived files are not built is not dispatched, which is the
     /// whole point of `derived_data` — so a test that builds a job by hand has
@@ -470,8 +471,8 @@ impl TestDb {
         self.make_simmer(player, use_inference).await;
     }
 
-    /// A leave job's player on `kwg`: static, sorting on equity, no rack info
-    /// table, as job creation requires. Its leaves are a row of their own,
+    /// A leave job's player on `kwg`: static, sorting on equity, as job
+    /// creation requires. Its leaves are a row of their own,
     /// which the job must never pin -- leave generation plays the server's KLV.
     pub async fn leave_player(&self, kwg: Uuid, use_wordmap: bool, created_by: Uuid) -> Uuid {
         let name = format!("leave{}", Uuid::new_v4().simple());

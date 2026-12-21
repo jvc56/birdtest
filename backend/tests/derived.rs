@@ -1,4 +1,4 @@
-//! Derived files (wordmaps and rack info tables; the word info table is retired) and the pinned-row invariant,
+//! Derived files (wordmaps; the word and rack info tables are retired) and the pinned-row invariant,
 //! driven through `birdtest::derived` and `birdtest::scheduler` directly: what
 //! a job queues, how the build queue hands out rows, what a build that cannot
 //! start leaves behind, and what a claim states. Nothing here runs MAGPIE: the
@@ -21,8 +21,9 @@ use uuid::Uuid;
 // Helpers
 // ---------------------------------------------------------------------------
 
-/// A player config on the given lexicon and leaves, asking for a wordmap
-/// and/or a rack info table. Plain SQL, like every builder in the harness.
+/// A player config on the given lexicon and leaves, asking for a wordmap or
+/// not, and with `use_rit` stored as given (retired: it asks for nothing).
+/// Plain SQL, like every builder in the harness.
 async fn player(db: &TestDb, kwg: Uuid, klv: Uuid, use_wordmap: bool, use_rit: bool) -> Uuid {
     let admin = db.user(&format!("admin{}", Uuid::new_v4().simple()), true).await;
     sqlx::query_scalar(
@@ -163,11 +164,11 @@ async fn build_next(state: &AppState) -> bool {
 
 /// I-DERIVED-1: a wordmap is queued once per (lexicon, distribution), however
 /// many players -- in one job or in two -- share it; the same lexicon under a
-/// second distribution is a second wordmap; and a player asking for a rack
-/// info table queues the table *and* the wordmap it is built from, even
-/// without asking for a wordmap to play with.
+/// second distribution is a second wordmap; and a player with `use_rit`
+/// stored and no wordmap asked for queues nothing: the rack info table is
+/// retired, and it used to be built from the wordmap.
 #[tokio::test]
-async fn a_shared_lexicon_queues_one_wordmap_and_a_table_queues_its_wordmap_too() {
+async fn a_shared_lexicon_queues_one_wordmap_and_a_stored_use_rit_queues_nothing() {
     let db = TestDb::new().await;
     let ld = db.input_data("letterdist", "english").await;
     let layout = db.input_data("layout", "standard15").await;
@@ -193,23 +194,16 @@ async fn a_shared_lexicon_queues_one_wordmap_and_a_table_queues_its_wordmap_too(
     let third = games_job_on(&db, other_ld, layout, p1, p2).await;
     assert_eq!(request_for(&db, third).await, 1);
 
-    // A table without a wordmap asked for: both.
+    // A stored use_rit without a wordmap asked for: nothing, neither the
+    // table nor the wordmap it used to be built from.
     let csw = db.input_data("kwg", "CSW24").await;
     let csw_leaves = db.input_data("klv", "CSW21").await;
     let table_only = player(&db, csw, csw_leaves, false, true).await;
     let neither = player(&db, csw, csw_leaves, false, false).await;
     let fourth = games_job_on(&db, ld, layout, table_only, neither).await;
-    assert_eq!(request_for(&db, fourth).await, 2);
-    let rows: Vec<DerivedRow> =
-        derived_rows(&db).await.into_iter().filter(|row| row.3 == csw).collect();
-    assert_eq!(
-        rows,
-        vec![
-            ("rit".into(), "CSW24.CSW21".into(), "rit-1".into(), csw, Some(csw_leaves), ld, "pending".into()),
-            ("wmp".into(), "CSW24".into(), "wmp-1".into(), csw, None, ld, "pending".into()),
-        ]
-    );
-    assert_eq!(derived_rows(&db).await.len(), 4);
+    assert_eq!(request_for(&db, fourth).await, 0);
+    assert!(derived_rows(&db).await.iter().all(|row| row.3 != csw));
+    assert_eq!(derived_rows(&db).await.len(), 2);
 }
 
 /// I-DERIVED-5, the lease: a row another builder holds a live lease on is not
@@ -298,7 +292,8 @@ async fn a_row_for_a_builder_this_binary_lacks_is_left_alone_and_blocks_nothing(
     let ld = db.input_data("letterdist", "english").await;
     let kwg = db.input_data("kwg", "NWL23").await;
     let klv = db.input_data("klv", "CSW21").await;
-    // Older than ours, so they sit at the head of the queue.
+    // Older than ours, so they sit at the head of the queue. The rack info
+    // table's row is of a retired role, which no builder here takes either.
     queue(&db, "wmp", "NWL23", "wmp-2", kwg, None, ld, 60).await;
     queue(&db, "rit", "NWL23.CSW21", "rit-2", kwg, Some(klv), ld, 60).await;
     queue(&db, "wmp", "NWL23", "wmp-1", kwg, None, ld, 1).await;
@@ -421,11 +416,14 @@ async fn claim_from(db: &TestDb, state: &AppState, not: Uuid) -> TaskClaim {
     }
 }
 
-/// I-DERIVED-8: two jobs on one lexicon and one distribution, with different
-/// leaves, each get a claim naming its own table -- `<lexicon>.<leaves>` -- with
-/// its own hash, and the one wordmap they share.
+/// I-DERIVED-8: the rack info table is retired. A player with `use_rit`
+/// stored needs no table for it: a job queues only its wordmap, the claim pins
+/// only the wordmap, and both players are told `use_rit: false` and
+/// `rit_name: null` -- the keys kept, for the MAGPIE clients that read them.
+/// Rows left from when the server built tables, in every state a build can be
+/// left in, are inert: never taken to build, never in the way of a job.
 #[tokio::test]
-async fn two_jobs_on_one_lexicon_with_different_leaves_get_their_own_table() {
+async fn a_stored_use_rit_needs_no_rack_info_table_and_is_assigned_false() {
     let db = TestDb::new().await;
     let state = db.state().await;
     let admin = db.user("admin", true).await;
@@ -433,42 +431,76 @@ async fn two_jobs_on_one_lexicon_with_different_leaves_get_their_own_table() {
     let layout = db.input_data("layout", "standard15").await;
     let kwg = db.input_data("kwg", "NWL23").await;
     let csw_leaves = db.input_data("klv", "CSW21").await;
-    let nwl_leaves = db.input_data("klv", "NWL23").await;
 
-    let with_csw = player(&db, kwg, csw_leaves, true, true).await;
-    let with_nwl = player(&db, kwg, nwl_leaves, true, true).await;
-    let csw_job = games_job_on(&db, ld, layout, with_csw, db.static_player("a", admin).await).await;
-    let nwl_job = games_job_on(&db, ld, layout, with_nwl, db.static_player("b", admin).await).await;
+    // The built one is for this very pair and distribution: what a claim used
+    // to pin.
+    for (name, row_state, attempts) in [
+        ("NWL23.CSW21", "built", 1),
+        ("NWL23.queued", "pending", 0),
+        ("NWL23.gone", "failed", 3),
+        ("NWL23.dead", "building", 1),
+    ] {
+        sqlx::query(
+            "INSERT INTO derived_data (role, name, builder, kwg_id, klv_id, letterdist_id, state,
+                                       attempts, leased_until, sha256, bytes, build_target, built_at)
+             VALUES ('rit', $1, 'rit-1', $2, $3, $4, $5::text, $6,
+                     CASE WHEN $5::text = 'building' THEN now() - interval '1 hour' END,
+                     CASE WHEN $5::text = 'built' THEN repeat('c', 64) END,
+                     CASE WHEN $5::text = 'built' THEN 1 END,
+                     CASE WHEN $5::text = 'built' THEN 'nehalem' END,
+                     CASE WHEN $5::text = 'built' THEN now() END)",
+        )
+        .bind(name)
+        .bind(kwg)
+        .bind(csw_leaves)
+        .bind(ld)
+        .bind(row_state)
+        .bind(attempts)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    }
+    let old_rows = derived_rows(&db).await;
+    assert_eq!(old_rows.len(), 4);
 
+    let with_rit = player(&db, kwg, csw_leaves, true, true).await;
+    let job = games_job_on(&db, ld, layout, with_rit, db.static_player("a", admin).await).await;
+
+    let mut conn = db.pool.acquire().await.unwrap();
+    let needs = birdtest::derived::needs_for_job(&mut conn, job).await.unwrap();
+    drop(conn);
+    let roles: Vec<String> = needs.into_iter().map(|n| n.role).collect();
+    assert_eq!(roles, ["wmp"], "a stored use_rit asks for no table");
+
+    // The wordmap built, and no builder takes a rack info table's row, in any
+    // state.
     let wordmap = built(&db, "wmp", "NWL23", kwg, None, ld).await;
-    let csw_table = built(&db, "rit", "NWL23.CSW21", kwg, Some(csw_leaves), ld).await;
-    let nwl_table = built(&db, "rit", "NWL23.NWL23", kwg, Some(nwl_leaves), ld).await;
-    assert_ne!(csw_table, nwl_table);
+    assert_eq!(request_for(&db, job).await, 0, "nothing more is queued");
+    assert!(!build_next(&state).await, "a retired role is never built");
+    let rit_rows: Vec<DerivedRow> =
+        derived_rows(&db).await.into_iter().filter(|row| row.0 == "rit").collect();
+    assert_eq!(rit_rows, old_rows);
 
-    let stated = |task: &TaskClaim| -> Vec<(String, String, String)> {
-        task.derived_data
-            .iter()
-            .map(|d| (d.role.clone(), d.name.clone(), d.sha256.clone()))
-            .collect()
-    };
-    let csw_claim = claim_from(&db, &state, nwl_job).await;
-    assert_eq!(csw_claim.job_id, csw_job);
-    assert_eq!(
-        stated(&csw_claim),
-        vec![
-            ("rit".into(), "NWL23.CSW21".into(), csw_table),
-            ("wmp".into(), "NWL23".into(), wordmap.clone()),
-        ]
-    );
-    let nwl_claim = claim_from(&db, &state, csw_job).await;
-    assert_eq!(nwl_claim.job_id, nwl_job);
-    assert_eq!(
-        stated(&nwl_claim),
-        vec![
-            ("rit".into(), "NWL23.NWL23".into(), nwl_table),
-            ("wmp".into(), "NWL23".into(), wordmap),
-        ]
-    );
+    let mut conn = db.pool.acquire().await.unwrap();
+    let status = birdtest::derived::status_for_job(&mut conn, job, &test_builders()).await.unwrap();
+    drop(conn);
+    assert!(status.pending.is_empty() && status.failed.is_empty());
+    assert!(status.dispatchable(), "the old pending and failed rows gate nothing");
+
+    let claim = claim_from(&db, &state, Uuid::nil()).await;
+    assert_eq!(claim.job_id, job);
+    let stated: Vec<(String, String, String)> = claim
+        .derived_data
+        .iter()
+        .map(|d| (d.role.clone(), d.name.clone(), d.sha256.clone()))
+        .collect();
+    assert_eq!(stated, vec![("wmp".into(), "NWL23".into(), wordmap)], "no table is pinned");
+    let request = serde_json::to_value(&claim.request).unwrap();
+    for seat in ["player1", "player2"] {
+        assert_eq!(request[seat]["use_rit"], json!(false), "{request}");
+        assert_eq!(request[seat]["rit_name"], json!(null), "{request}");
+    }
+    assert_eq!(request["player1"]["use_wordmap"], json!(true), "{request}");
 }
 
 // ---------------------------------------------------------------------------
@@ -558,12 +590,11 @@ async fn two_distributions_with_one_name_size_two_different_rack_spaces() {
 }
 
 /// I-DERIVED-2: a leave-generation job queues the wordmap its lexicon needs
-/// and never a rack info table -- its leaves change every generation, so a
-/// table would be built against values that are gone by the next one --
-/// however the lexicon is used elsewhere: a player on the same lexicon that
-/// asks for a table queues one for its own job, not for the leave job.
+/// and nothing else, however the lexicon is used elsewhere: a player on the
+/// same lexicon with `use_rit` stored queues nothing for its own job (the
+/// rack info table is retired) and nothing for the leave job.
 #[tokio::test]
-async fn a_leave_job_queues_its_wordmap_and_never_a_table() {
+async fn a_leave_job_queues_its_wordmap_and_nothing_else() {
     let db = TestDb::new().await;
     let admin = db.user("root", true).await;
     let kwg = db.input_data("kwg", "NWL23").await;
@@ -588,8 +619,8 @@ async fn a_leave_job_queues_its_wordmap_and_never_a_table() {
     assert_eq!(needs, vec![("wmp".into(), "NWL23".into(), kwg, None)]);
     assert_eq!(request_for(&db, leave).await, 1);
 
-    // A games job on the same lexicon whose player wants a table: that job
-    // queues the table, and the leave job still needs only its wordmap.
+    // A games job on the same lexicon whose player has `use_rit` stored:
+    // nothing is queued, and the leave job still needs only its wordmap.
     let (ld, layout): (Uuid, Uuid) =
         sqlx::query_as("SELECT letterdist_id, layout_id FROM jobs WHERE id = $1")
             .bind(leave)
@@ -599,7 +630,7 @@ async fn a_leave_job_queues_its_wordmap_and_never_a_table() {
     let table = player(&db, kwg, klv, false, true).await;
     let plain = player(&db, kwg, klv, false, false).await;
     let games = games_job_on(&db, ld, layout, table, plain).await;
-    assert_eq!(request_for(&db, games).await, 1, "the table; the wordmap is already queued");
+    assert_eq!(request_for(&db, games).await, 0, "no table: the rack info table is retired");
     assert_eq!(request_for(&db, leave).await, 0);
     let mut conn = db.pool.acquire().await.unwrap();
     let roles: Vec<String> = birdtest::derived::needs_for_job(&mut conn, leave)

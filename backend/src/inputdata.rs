@@ -130,8 +130,8 @@ fn classify(entry_path: &str) -> Option<(String, String, String)> {
     let name = basename.strip_suffix(suffix)?.to_string();
     // A name MAGPIE would refuse is not importable. Every name a task carries
     // becomes a path on the worker, which checks it against one rule
-    // (`[A-Za-z0-9_-]+`; a rack info table joins a lexicon and leaves with one
-    // `.`) and fails the task otherwise -- after claiming it, as a failure, so
+    // (`[A-Za-z0-9_-]+`; a rack info table, now retired, joined a lexicon and
+    // leaves with one `.`) and fails the task otherwise -- after claiming it, as a failure, so
     // a job pinned to `CSW24.v2` would have stopped every worker it reached.
     // Skipped like any file birdtest does not pin, so no job can be made on it.
     if name.is_empty()
@@ -1267,8 +1267,8 @@ mod tests {
         assert_eq!(classify("data/lexica/nested/NWL23.kwg"), None);
     }
 
-    /// The server builds a reference wordmap from a lexicon and a reference
-    /// rack info table from a lexicon and its leaves, and serves a worker any
+    /// The server builds a reference wordmap from a lexicon, and serves a
+    /// worker any
     /// pinned lexicon, leaves file or win% model it does not have, so all
     /// three have to be fetchable afterwards. Distributions and layouts are
     /// served from the row.

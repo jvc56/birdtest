@@ -94,8 +94,7 @@ export class AdminApi {
       max_iterations: 100,
       time_limit_secs: 0,
       num_plays_recorded: 10,
-      use_wordmap: false,
-      use_rit: false
+      use_wordmap: false
     });
     return created.id;
   }
@@ -133,8 +132,7 @@ export class AdminApi {
       kwg_id: data.kwg,
       klv_id: data.klv,
       num_plays_recorded: plays,
-      use_wordmap: false,
-      use_rit: false
+      use_wordmap: false
     });
     return created.id;
   }

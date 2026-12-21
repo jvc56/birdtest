@@ -1487,10 +1487,9 @@ async fn a_player_config_in_use_by_any_job_cannot_be_deleted() {
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
 }
 
-/// I-JOB-14d: a leave job's player must play statically, sort on equity and
-/// ask for no rack info table -- leave values are measured from static equity
-/// play, and a rack info table would cache the leaves every generation
-/// replaces. Each is refused at creation, naming the player field, and leaves
+/// I-JOB-14d: a leave job's player must play statically and sort on equity --
+/// leave values are measured from static equity play. Each is refused at
+/// creation, naming the player field, and leaves
 /// no job behind; a player that plays statically on equity is accepted as far
 /// as its creation's first commit.
 #[tokio::test]
@@ -1513,10 +1512,6 @@ async fn a_leave_job_refuses_a_player_it_cannot_generate_leaves_with() {
         (
             admin.static_player("by-score", kwg, klv, json!({ "sort_strategy": "score" })).await,
             "sorts on score",
-        ),
-        (
-            admin.static_player("with-rit", kwg, klv, json!({ "use_rit": true })).await,
-            "asks for a rack info table",
         ),
     ];
     for (player, reason) in cases {

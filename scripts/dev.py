@@ -315,8 +315,7 @@ DERIVED_CHECK_SECS = 15
 
 
 def queued_derived_files() -> Optional[int]:
-    """How many derived files (wordmaps, rack info tables)
-    are waiting to be built, or None when the stack's database cannot be
+    """How many derived files (wordmaps) are waiting to be built, or None when the stack's database cannot be
     asked."""
     result = subprocess.run(
         ["docker", "compose", "exec", "-T", "postgres", "psql", "-U", "birdtest", "-d", "birdtest",
@@ -337,8 +336,7 @@ def build_derived_files(args) -> None:
     queued = queued_derived_files()
     if not queued:
         return
-    log(f"building {queued} queued derived file(s) "
-        "(wordmaps, rack info tables)")
+    log(f"building {queued} queued derived file(s) (wordmaps)")
     run = ["run", "--rm"]
     if args.rebuild:
         run.append("--build")
@@ -670,8 +668,6 @@ def run_seed(args, api_url: str, magpie_root: Path, floor: str) -> None:
     keys_file = Path(args.workdir).expanduser().resolve() / ".contributor-keys.json"
     if args.reset_db:
         command += ["--contributors", str(len(KEYED_WORKERS)), "--keys-out", str(keys_file)]
-    if args.no_rit:
-        command.append("--no-rit")
     if subprocess.run(command, cwd=REPO_ROOT).returncode != 0:
         fail("seeding failed; the stack is still up, so fix and re-run with --no-up")
     if args.reset_db:
@@ -741,9 +737,8 @@ def build_parser() -> argparse.ArgumentParser:
                        help="rebuild images before starting")
     stack.add_argument("--build-threads", type=int,
                        default=int(os.environ.get("MAGPIE_THREADS") or os.cpu_count() or 1),
-                       help="threads the server's derived-file builder (wordmaps, rack info "
-                            "tables) gives MAGPIE (default: $MAGPIE_THREADS, "
-                            "or every core: %(default)s)")
+                       help="threads the server's derived-file builder (wordmaps) gives "
+                            "MAGPIE (default: $MAGPIE_THREADS, or every core: %(default)s)")
     stack.add_argument("--hot-reload", action="store_true",
                        help="also run the Vite dev server (compose profile 'dev')")
     stack.add_argument("--reset-db", action="store_true",
@@ -790,9 +785,8 @@ def build_parser() -> argparse.ArgumentParser:
                               "(default: %(default)s)")
     seeding.add_argument("--variant", default=None, choices=["classic", "wordsmog"])
     seeding.add_argument("--no-rit", action="store_true",
-                         help="seed the jobs' players without a rack info "
-                              "table (~1.9 GB, which the workers map and share, and a few "
-                              "minutes' build per worker data directory)")
+                         help="retired, with no effect: the rack info table is gone, and no "
+                              "seeded player asks for one")
     seeding.add_argument("--tarball-date", default=None,
                          help="MAGPIE-DATA tarball YYYYMMDD (default: the DATA_VERSION your "
                               "MAGPIE checkout installed, so the server's digests match "
@@ -879,8 +873,8 @@ def main() -> int:
         # Compose recreates the backend when this changes, so switching floors
         # between runs takes effect without a manual `down`.
         "MIN_MAGPIE_VERSION": floor,
-        # The backend runs this same MAGPIE for every wordmap, rack info table
-        # and leave-generation KLV, and refuses to start without one. Mounting
+        # The backend runs this same MAGPIE for every wordmap and
+        # leave-generation KLV, and refuses to start without one. Mounting
         # the checkout the contributors run from is what keeps the server's
         # builder and the fleet's the same binary -- which is the whole point:
         # a hash built by one and checked by the other has to come from the

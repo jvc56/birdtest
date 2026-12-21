@@ -3,14 +3,13 @@
 //! The server used to contain no MAGPIE at all: it dispatched work, checked
 //! digests, and built leave-generation KLVs with its own Rust translation of
 //! MAGPIE's code. That translation had to be kept in step by hand, and there
-//! was nothing to compare a worker's locally built wordmap or rack info table
-//! against. Both problems have the same answer -- run the same builders the
+//! was nothing to compare a worker's locally built wordmap against. Both problems have the same answer -- run the same builders the
 //! workers run -- which is what this module is.
 //!
 //! **A subprocess, not a library.** MAGPIE can be built as `libmagpie.so`, but
 //! its API is the same string-command interface as the CLI, so linking it buys
-//! nothing over spawning it, and it would put MAGPIE's memory use (2.4 GB for
-//! a rack info table) and any crash inside the web server. A subprocess of a
+//! nothing over spawning it, and it would put MAGPIE's memory use and any
+//! crash inside the web server. A subprocess of a
 //! pinned binary keeps failures contained and needs no FFI.
 //!
 //! **A scratch data directory per run.** MAGPIE resolves data files through a
@@ -29,10 +28,11 @@ use std::time::Duration;
 
 /// How long a conversion may run before it is killed.
 ///
-/// A rack info table is the long pole: 59 seconds on 8 threads and about 170
-/// on one, for CSW24. This is generous against the slowest of those with room
-/// for a cold page cache, and exists so a builder that wedges is a failed row
-/// an admin can see rather than a task that never exits.
+/// A rack info table, retired, was the long pole: 59 seconds on 8 threads and
+/// about 170 on one, for CSW24. This is generous against anything the server
+/// builds now, with room for a cold page cache, and exists so a builder that
+/// wedges is a failed row an admin can see rather than a task that never
+/// exits.
 const CONVERT_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 /// How long `magpie builders` may run. It prints a compile-time constant and
@@ -55,7 +55,13 @@ pub struct Builders {
     pub magpie_version: String,
     pub build_target: String,
     pub wmp_builder_version: i32,
-    pub rit_builder_version: i32,
+    /// Retired, and read for nothing. MAGPIE is dropping the rack info table
+    /// (at most a percent or two faster sims, and the same moves): its
+    /// `builders` still prints this key for now and will stop, so it is
+    /// optional here and a MAGPIE with or without it parses. The server
+    /// builds, pins and gates on no rack info table whatever this says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rit_builder_version: Option<i32>,
     pub klv_builder_version: i32,
     /// Retired, and read for nothing. MAGPIE has dropped the word info table
     /// (it sped nothing up and changed no move): its `builders` still prints
@@ -72,24 +78,22 @@ impl Builders {
         format!("wmp-{}", self.wmp_builder_version)
     }
 
-    /// The identifier recorded with a rack info table's hash.
-    pub fn rit(&self) -> String {
-        format!("rit-{}", self.rit_builder_version)
-    }
-
     /// The identifier recorded on a leave-generation KLV artifact.
     pub fn klv(&self) -> String {
         format!("klv-{}", self.klv_builder_version)
     }
 
     /// The builder identifier for a derived role, or an error for a role this
-    /// server does not build. A word info table (`wit`) is one of those: it is
-    /// retired, so it has no current builder, and an old `derived_data` row
-    /// of that role matches none -- never built, never retried.
+    /// server does not build. A word info table (`wit`) and a rack info table
+    /// (`rit`) are two of those: both are retired, so they have no current
+    /// builder, and an old `derived_data` row of either role matches none --
+    /// never built, never retried.
     pub fn for_role(&self, role: &str) -> AppResult<String> {
         match role {
             "wmp" => Ok(self.wmp()),
-            "rit" => Ok(self.rit()),
+            "rit" => Err(AppError::internal(
+                "the rack info table is retired: this server builds none and has no builder for one",
+            )),
             "wit" => Err(AppError::internal(
                 "the word info table is retired: this server builds none and has no builder for one",
             )),
@@ -102,8 +106,8 @@ impl Builders {
 #[derive(Clone, Debug)]
 pub struct Magpie {
     binary: PathBuf,
-    /// Threads to pass to a conversion. A rack info table build scales close
-    /// to linearly, and the builder task is sized for it.
+    /// Threads to pass to a conversion. A wordmap build scales with them, and
+    /// the builder task is sized for it.
     threads: usize,
 }
 
@@ -153,39 +157,6 @@ impl Magpie {
         self.run(
             scratch,
             &["convert", conversion, name, letterdist, "-threads", &self.threads.to_string()],
-            CONVERT_TIMEOUT,
-        )
-        .await
-        .map(|_| ())
-    }
-
-    /// `magpie convert klvwmp2rit <name> <ld> <klv_name> <wmp_name>`.
-    ///
-    /// The three names are separate because a rack info table is named for the
-    /// (lexicon, leaves) pair it belongs to -- it stores precomputed leave
-    /// values -- while its inputs are named for themselves. `klvwmp2rit` used
-    /// to load both under the output's name, which forced the table to borrow
-    /// one of their names and left no way to say which pair a file was for.
-    pub async fn convert_rack_info_table(
-        &self,
-        scratch: &ScratchData,
-        name: &str,
-        letterdist: &str,
-        klv_name: &str,
-        wmp_name: &str,
-    ) -> AppResult<()> {
-        self.run(
-            scratch,
-            &[
-                "convert",
-                "klvwmp2rit",
-                name,
-                letterdist,
-                klv_name,
-                wmp_name,
-                "-threads",
-                &self.threads.to_string(),
-            ],
             CONVERT_TIMEOUT,
         )
         .await
@@ -392,18 +363,18 @@ mod tests {
             magpie_version: "0.1.0".into(),
             build_target: "nehalem".into(),
             wmp_builder_version: 1,
-            rit_builder_version: 2,
+            rit_builder_version: Some(2),
             klv_builder_version: 3,
             wit_builder_version: Some(4),
         };
         assert_eq!(builders.wmp(), "wmp-1");
-        assert_eq!(builders.rit(), "rit-2");
         assert_eq!(builders.klv(), "klv-3");
         assert_eq!(builders.for_role("wmp").unwrap(), "wmp-1");
-        assert_eq!(builders.for_role("rit").unwrap(), "rit-2");
         // Retired: no builder, whatever version the binary still prints.
-        let retired = builders.for_role("wit").unwrap_err();
-        assert!(retired.message.contains("retired"), "{}", retired.message);
+        for role in ["wit", "rit"] {
+            let retired = builders.for_role(role).unwrap_err();
+            assert!(retired.message.contains("retired"), "{}", retired.message);
+        }
         assert!(builders.for_role("klv").is_err());
     }
 
@@ -416,6 +387,7 @@ mod tests {
         assert_eq!(builders.magpie_version, "0.1.0");
         assert_eq!(builders.build_target, "nehalem");
         assert_eq!(builders.wmp(), "wmp-1");
+        assert_eq!(builders.rit_builder_version, Some(1));
         assert_eq!(builders.wit_builder_version, Some(1));
     }
 
@@ -426,12 +398,28 @@ mod tests {
         let printed = r#"{"magpie_version":"0.1.0","build_target":"nehalem","wmp_builder_version":1,"rit_builder_version":2,"klv_builder_version":3}"#;
         let builders: Builders = serde_json::from_str(printed).unwrap();
         assert_eq!(builders.wit_builder_version, None);
+        assert_eq!(builders.rit_builder_version, Some(2));
         assert_eq!(builders.wmp(), "wmp-1");
-        assert_eq!(builders.rit(), "rit-2");
         assert_eq!(builders.klv(), "klv-3");
         assert!(builders.for_role("wit").is_err());
         // And it is not written back out as a null a reader might trip on.
         assert!(!serde_json::to_string(&builders).unwrap().contains("wit_builder_version"));
+    }
+
+    /// MAGPIE is dropping the rack info table too, and `rit_builder_version`
+    /// goes with it: a binary that prints neither retired key is read all the
+    /// same.
+    #[test]
+    fn builders_json_without_a_rack_info_table_version_parses() {
+        let printed = r#"{"magpie_version":"0.1.0","build_target":"nehalem","wmp_builder_version":1,"klv_builder_version":3}"#;
+        let builders: Builders = serde_json::from_str(printed).unwrap();
+        assert_eq!(builders.rit_builder_version, None);
+        assert_eq!(builders.wit_builder_version, None);
+        assert_eq!(builders.wmp(), "wmp-1");
+        assert_eq!(builders.klv(), "klv-3");
+        assert!(builders.for_role("rit").is_err());
+        let written = serde_json::to_string(&builders).unwrap();
+        assert!(!written.contains("rit_builder_version"), "{written}");
     }
 
     #[test]

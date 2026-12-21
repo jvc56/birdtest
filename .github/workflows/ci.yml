@@ -422,7 +422,7 @@ jobs:
         run: ./bin/magpie_test contribute
       # The derived-file builders, pinned by hash (and the KLV builders, whose
       # version "Check artifacts" reports). birdtest publishes the
-      # SHA-256 of the wordmap and rack info table its server built, and every
+      # SHA-256 of the wordmap its server built, and every
       # worker refuses one whose bytes differ -- so a builder change that
       # slipped through without a version bump would take the fleet down, job
       # by job, with `derived_mismatch`. This is the test that makes that
@@ -440,10 +440,11 @@ jobs:
           set -euo pipefail
           magpie="$PWD/bin/magpie"
           # MAGPIE exits 0 on an error, so the output is what says it worked.
-          # Any key the server requires; `wit_builder_version` is optional to
-          # it (the word info table is retired, and MAGPIE will stop printing
-          # the key), so it is not looked for.
-          "$magpie" builders | tee /dev/stderr | grep -q '"rit_builder_version"'
+          # Any key the server requires; `wit_builder_version` and
+          # `rit_builder_version` are optional to it (the word and rack info
+          # tables are retired, and MAGPIE will stop printing the keys), so
+          # they are not looked for.
+          "$magpie" builders | tee /dev/stderr | grep -q '"wmp_builder_version"'
           # Each command as the server runs it (backend/src/magpie.rs): in a
           # scratch root whose ./data holds the inputs, on MAGPIE's two-letter
           # test lexicon. A help text that still names a conversion says nothing
@@ -470,12 +471,12 @@ jobs:
             if grep -q '(error ' <<<"$out"; then echo "$out" >&2; exit 1; fi
           }
           run convert dawg2wordmap CSW21_ab english_ab -threads 1
-          run convert klvwmp2rit CSW21_ab english_ab CSW21_ab CSW21_ab -threads 1
-          # No word info table: retired, and the server runs no conversion
-          # for one (a MAGPIE with `convert kwg2wit` and one without both pass).
+          # No word or rack info table: both retired, and the server runs no
+          # conversion for either (a MAGPIE with `convert kwg2wit` or
+          # `convert klvwmp2rit` and one without both pass).
           run createdata klv zero english_ab
           run convert rackequity2klv racks english_ab -threads 1
-          for f in CSW21_ab.wmp CSW21_ab.rit zero.klv2 racks.klv2; do
+          for f in CSW21_ab.wmp zero.klv2 racks.klv2; do
             test -s "data/lexica/$f" || { echo "magpie wrote no data/lexica/$f" >&2; exit 1; }
           done
           if ls data/lexica | grep -q '\.tmp$'; then

@@ -80,17 +80,14 @@ pub struct PlayerSpec {
     /// player: MAGPIE refuses a player that leaves it out.
     pub movegens_per_move: Option<i64>,
     pub use_wordmap: bool,
+    /// Retired, and always `false` whatever the player config stores: MAGPIE
+    /// is dropping the rack info table, and the server pins none. The key is
+    /// still sent because older MAGPIE clients read it (absent also means
+    /// false to them); a newer one accepts and ignores it.
     pub use_rit: bool,
-    /// The name this player's rack info table is loaded under, or `None` when
-    /// it asks for none.
-    ///
-    /// A name rather than a boolean alone because a table stores precomputed
-    /// leave values, so it belongs to the (lexicon, leaves) pair rather than to
-    /// the lexicon. MAGPIE's CLI finds a table by lexicon name, which is how a
-    /// player pinning NWL23 words and CSW21 leaves -- a pairing birdtest
-    /// accepts on purpose -- would have loaded `NWL23.rit` and ranked every
-    /// full rack on NWL23's leaves instead. This is the same name the server
-    /// pinned a hash for in `expected_data.derived`.
+    /// Retired with `use_rit`, and always `None` (sent as null, the key kept
+    /// for the clients that read it). It named the (lexicon, leaves) pair a
+    /// player's rack info table was loaded under.
     pub rit_name: Option<String>,
     /// Retired, and always `false` whatever the player config stores: MAGPIE
     /// is dropping the word info table, and the server pins none. The key is
@@ -147,8 +144,8 @@ impl From<NamedPlayerConfig> for PlayerSpec {
             name: c.name,
             recorder_type: c.recorder_type,
             sort_strategy: c.sort_strategy,
-            lexicon: lexicon.clone(),
-            leaves: leaves.clone(),
+            lexicon,
+            leaves,
             max_iterations: c.max_iterations,
             num_plies: c.num_plies,
             num_plies_recorded: c.num_plies_recorded,
@@ -159,10 +156,8 @@ impl From<NamedPlayerConfig> for PlayerSpec {
             time_limit_secs: c.time_limit_secs,
             movegens_per_move: c.movegens_per_move,
             use_wordmap: c.use_wordmap,
-            use_rit: c.use_rit,
-            rit_name: c
-                .use_rit
-                .then(|| crate::derived::rack_info_table_name(&lexicon, &leaves)),
+            use_rit: false,
+            rit_name: None,
             use_wit: false,
             min_play_iterations: c.min_play_iterations,
             threshold: c.threshold,
@@ -732,7 +727,46 @@ mod tests {
             let sent = serde_json::to_value(&spec).unwrap();
             assert_eq!(sent["use_wit"], json!(false), "the key is kept: {sent}");
             assert_eq!(sent["use_wordmap"], json!(true), "{sent}");
-            assert_eq!(sent["rit_name"], json!("NWL23.CSW21"), "{sent}");
+        }
+    }
+
+    /// The rack info table is retired the same way: a player config that has
+    /// `use_rit` stored is sent with `"use_rit": false` and `"rit_name": null`
+    /// -- both keys kept, for the MAGPIE clients that read them.
+    #[test]
+    fn a_stored_use_rit_is_sent_to_a_worker_as_false() {
+        for use_rit in [true, false] {
+            let config: crate::models::job::PlayerConfig = serde_json::from_value(json!({
+                "id": uuid::Uuid::nil(), "name": "p", "recorder_type": "best",
+                "sort_strategy": "equity", "kwg_id": uuid::Uuid::nil(),
+                "klv_id": uuid::Uuid::nil(), "winpct_id": null, "cloned_from_id": null,
+                "max_iterations": null, "num_plies": 0, "num_plies_recorded": 2,
+                "num_plays": 100, "num_plays_recorded": 10, "stopping_pct": null,
+                "use_inference": null, "time_limit_secs": null, "movegens_per_move": null,
+                "use_wordmap": true, "use_rit": use_rit, "use_wit": false,
+                "min_play_iterations": null, "threshold": null, "sampling_rule": null,
+                "inference_margin": null, "utility_w_winpct": null, "utility_w_spread": null,
+                "utility_spread_scale": null, "movegen_margin": 5.0, "endgame_plies": 0,
+                "peg_max_bag": 0, "peg_stage_top_k": null, "peg_scenario_stride": null,
+                "peg_opp_model": null, "peg_nested": null, "peg_nested_cand_caps": null,
+                "peg_nested_max_depth": null, "peg_nested_strides": null,
+                "created_by": null, "created_at": "2026-11-28T00:00:00Z",
+            }))
+            .unwrap();
+            assert_eq!(config.use_rit, use_rit, "stored as given");
+            let spec = PlayerSpec::from(crate::models::job::NamedPlayerConfig {
+                config,
+                kwg_name: "NWL23".into(),
+                klv_name: "CSW21".into(),
+                winpct_name: None,
+            });
+            assert!(!spec.use_rit);
+            assert_eq!(spec.rit_name, None);
+            let sent = serde_json::to_value(&spec).unwrap();
+            assert_eq!(sent["use_rit"], json!(false), "the key is kept: {sent}");
+            assert!(sent.as_object().unwrap().contains_key("rit_name"), "{sent}");
+            assert_eq!(sent["rit_name"], json!(null), "{sent}");
+            assert_eq!(sent["use_wordmap"], json!(true), "{sent}");
         }
     }
 
