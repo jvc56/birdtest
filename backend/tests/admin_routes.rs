@@ -645,14 +645,15 @@ async fn skipped_tables_are_kept_and_counted() {
 /// A job's derived-data view lists each wordmap the job waits on and how its
 /// build stands, so the job page can say why an active job hands out nothing;
 /// once each is built it says so. A stored `use_rit` adds nothing: the rack
-/// info table is retired.
+/// info table is retired, so it no longer brings in the wordmap it was built
+/// from, and the player here asks for the wordmap itself.
 #[tokio::test]
 async fn a_jobs_derived_data_says_what_it_waits_for() {
     let db = TestDb::new().await;
     let admin = Admin::new(&db).await;
     let job = db.games_job(2).await;
     sqlx::query(
-        "UPDATE player_configs SET use_rit = true
+        "UPDATE player_configs SET use_wordmap = true, use_rit = true
          WHERE id IN (SELECT player1_config_id FROM job_game_config WHERE job_id = $1)",
     )
     .bind(job)
