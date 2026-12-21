@@ -75,7 +75,7 @@ within minutes -- there are only eight racks -- and stay listed as completed.
   (distribution `english_ab`, lexicon `CSW21_ab`, eight possible racks). See
   [A-3](#a-3-import-data) and
   [A-12](#a-12-a-leave-generation-job-start-to-finish).
-- **Wordmaps and rack info tables** are built by dev.py itself, within about
+- **Wordmaps** are built by dev.py itself, within about
   fifteen seconds of a job needing one; on the real site a scheduled task does
   it hourly, and `scripts/build-derived-now.sh` does it at once.
 
@@ -361,7 +361,7 @@ finishes within minutes.
   page: search "static, by equity", Lexicon CSW21_ab -- and
   its leaves, recorder, Uses Preendgame and Uses Endgame in grey, with no
   note explaining the grey. **Do** **All settings** on the player card. **Expect** Wordmap "yes"
-  and Rack Info Table "no", and Moves Recorded, Plies Recorded and Movegen
+  and no Rack Info Table row (retired), and Moves Recorded, Plies Recorded and Movegen
   Margin grey too.
 
 ### V-10 Saved positions
@@ -747,10 +747,12 @@ Do this last: it empties the database.
 - [ ] **Do** delete `static-equity`. **Expect** "a job, a rating pool, a rating
   history or a clone references this player".
 
-### A-6 Wordmaps and rack info tables
+### A-6 Wordmaps
 
-- [ ] **Do** open **Derived data**. **Expect** the CSW24 wordmap and rack info
-  table the seeded jobs use, "built", with size and SHA-256.
+- [ ] **Do** open **Derived data**. **Expect** the CSW24 wordmap the seeded
+  jobs use, "built", with size and SHA-256. A rack info table or word info
+  table row left from before those tables were retired says "retired" and
+  offers no Retry.
 - [ ] After making a job on a new lexicon (A-12), **expect** its wordmap
   "pending", then "built" within about fifteen seconds, and the job handing
   out work only then.
@@ -955,13 +957,13 @@ while those run).
   data gaps with its workers and declines. Other jobs show "No worker has
   declined this job."
 - [ ] **Do** run a worker whose data directory has too little free space for
-  a rack info table: a small filesystem (`truncate -s 3G img && mkfs.ext4 img`,
-  loop-mounted) holding a copy of `~/MAGPIE/data`, with `diskreserve 1` in its
-  `contribute.txt`, while a job whose player asks for a rack info table on a
-  full English lexicon is active. **Expect** the worker to say it is skipping
-  the rack info table ("…needed, … free") and finish its tasks anyway, and the
-  job's **Manage** page to list "Rack info table" under **Tables skipped**
-  with that worker and its tasks. A job whose workers had room for everything
+  a wordmap: a small filesystem loop-mounted, holding a copy of
+  `~/MAGPIE/data` without its `.wmp` files and filled to within a few MB,
+  with `diskreserve 1` in its `contribute.txt`, while a job whose player asks
+  for a wordmap on a full English lexicon is active. **Expect** the worker to
+  say it is skipping the wordmap ("…needed, … free") and finish its tasks
+  anyway, and the job's **Manage** page to list "Wordmap" under **Tables
+  skipped** with that worker and its tasks. A job whose workers had room for everything
   says "Every task ran with every table its players use."
 
 ### A-12 A leave-generation job, start to finish
@@ -970,13 +972,12 @@ On the two-letter data imported in A-3: eight possible racks, so a generation
 closes in seconds rather than never.
 
 - [ ] **Do** **Players** → **New**: `tester-ab`, **Move Recorder (-r)**
-  best, the `CSW21_ab` lexicon and leaves, **Sorted By (-s)** equity, static,
-  and **Rack Info Table (-rit)** unticked under **Show advanced options**.
+  best, the `CSW21_ab` lexicon and leaves, **Sorted By (-s)** equity, static.
+  (**Show advanced options** offers no rack info table: retired.)
 - [ ] **Do** **New job**: Leave Generation, "tester leaves", letter distribution
   `english_ab`, board `standard15`, player `ab-sim-2ply-rack`.
-  **Expect** a red "ab-sim-2ply-rack simulates 2 plies and asks for a rack info table; leave
-  generation plays statically on equity, without a rack info table or endgame
-  solving." (Submitted anyway, the server refuses it the same way.) **Do** pick `tester-ab`, games per task 1,000, racks per task 50,
+  **Expect** a red "ab-sim-2ply-rack simulates 2 plies; leave generation plays
+  statically on equity, without endgame solving." (Submitted anyway, the server refuses it the same way.) **Do** pick `tester-ab`, games per task 1,000, racks per task 50,
   occurrences per rack per generation "100, 200, 300". **Expect** "3
   generations: 100 → 200 → 300." under the targets. (**Do** type "100, 0" there first. **Expect** a red
   "Every target must be between 1 and 1,000,000, not 0.")
@@ -1327,7 +1328,7 @@ These differ on the real site, and are checked there (README, "Deploying"):
 - Pages are HTTPS only: a page asked for over plain HTTP redirects, and the API
   over plain HTTP answers `426` rather than redirecting.
 - `/api/dev/login` does not exist: `404`.
-- Wordmaps and rack info tables are built by a scheduled
+- Wordmaps are built by a scheduled
   task every hour (or at once by `scripts/build-derived-now.sh`), not within
   seconds.
 - Backups run nightly and **Backups** shows them; alarms mail on failure.

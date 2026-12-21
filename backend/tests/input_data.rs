@@ -950,8 +950,8 @@ async fn an_input_file_in_use_cannot_be_deleted() {
 }
 
 /// I-INPUT-6, A-ADMIN-7: once nothing pins a file, what was built from it is
-/// no reason to keep it. A wordmap and a rack info table hold foreign keys to
-/// their lexicon, leaves and distribution, and are never collected; before
+/// no reason to keep it. A wordmap and a rack info table (a row from before it
+/// was retired) hold foreign keys to their lexicon, leaves and distribution, and are never collected; before
 /// this, every file anything had ever been built from was undeletable, with a
 /// generic "still referenced" 409 against a file the list said had no
 /// references. The derived rows go with the file, and only those rows.

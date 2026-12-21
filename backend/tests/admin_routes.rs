@@ -642,16 +642,18 @@ async fn skipped_tables_are_kept_and_counted() {
     assert_eq!((status, skipped), (StatusCode::OK, json!([])));
 }
 
-/// A job's derived-data view lists each wordmap and rack info table the job
-/// waits on and how its build stands, so the job page can say why an active
-/// job hands out nothing; once each is built it says so.
+/// A job's derived-data view lists each wordmap the job waits on and how its
+/// build stands, so the job page can say why an active job hands out nothing;
+/// once each is built it says so. A stored `use_rit` adds nothing: the rack
+/// info table is retired, so it no longer brings in the wordmap it was built
+/// from, and the player here asks for the wordmap itself.
 #[tokio::test]
 async fn a_jobs_derived_data_says_what_it_waits_for() {
     let db = TestDb::new().await;
     let admin = Admin::new(&db).await;
     let job = db.games_job(2).await;
     sqlx::query(
-        "UPDATE player_configs SET use_rit = true
+        "UPDATE player_configs SET use_wordmap = true, use_rit = true
          WHERE id IN (SELECT player1_config_id FROM job_game_config WHERE job_id = $1)",
     )
     .bind(job)
@@ -670,11 +672,11 @@ async fn a_jobs_derived_data_says_what_it_waits_for() {
     // Nothing requested yet reads as pending: the same wait.
     let (status, files) = admin.get(&format!("/api/admin/jobs/{job}/derived-data")).await;
     assert_eq!(status, StatusCode::OK, "{files}");
-    assert_eq!(states(&files), vec![("wmp".into(), "pending".into()), ("rit".into(), "pending".into())]);
+    assert_eq!(states(&files), vec![("wmp".into(), "pending".into())]);
 
-    assert_eq!(db.derived_ready(job).await, 2);
+    assert_eq!(db.derived_ready(job).await, 1);
     let (_, files) = admin.get(&format!("/api/admin/jobs/{job}/derived-data")).await;
-    assert_eq!(states(&files), vec![("wmp".into(), "built".into()), ("rit".into(), "built".into())]);
+    assert_eq!(states(&files), vec![("wmp".into(), "built".into())]);
 
     // A job that needs none lists none; a job that does not exist is a 404.
     let plain = db.games_job(2).await;

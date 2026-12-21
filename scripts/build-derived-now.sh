@@ -14,9 +14,9 @@
 #
 # Exits with the builder's exit code. 0 means the run finished, not that every
 # build succeeded: a build's own failure is recorded on its row, which the
-# admin "Derived data" page shows. Waits without a cap, since a rack info
-# table can outlast ECS's ten-minute waiter; interrupting this script does
-# not stop the task.
+# admin "Derived data" page shows. Waits without a cap, since a build can
+# outlast ECS's ten-minute waiter; interrupting this script does not stop the
+# task.
 #
 # Works on whatever stack infra/'s workspace is (BIRDTEST_WORKSPACE=dr for
 # RUNBOOK §5's copy). Needs aws, terraform, jq, the settings in

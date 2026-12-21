@@ -71,8 +71,7 @@ pub struct Config {
     ///
     /// This is a floor on the *contributor's* build, and it is now also a
     /// floor the backend's own pinned MAGPIE has to clear: the server builds
-    /// the reference copy of every wordmap, rack info table and
-    /// leave-generation KLV, so a backend older than the fleet would be
+    /// the reference copy of every wordmap and leave-generation KLV, so a backend older than the fleet would be
     /// handing out hashes its workers could not reproduce.
     pub min_magpie_version: String,
     pub magpie_download_url: String,
@@ -81,8 +80,7 @@ pub struct Config {
     /// path; overridden in development to point at a local checkout's
     /// `bin/magpie`.
     pub magpie_bin: String,
-    /// Threads to give a conversion. A rack info table build scales close to
-    /// linearly with them, and this is the builder task's vCPU count -- in the
+    /// Threads to give a conversion. A wordmap build scales with them, and this is the builder task's vCPU count -- in the
     /// web task, where only the small conversions run, it stays at 1 so a
     /// build cannot take the whole process's CPU.
     pub magpie_threads: usize,

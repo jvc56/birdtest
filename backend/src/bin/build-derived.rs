@@ -1,9 +1,10 @@
 //! The derived-file builder: drains `derived_data`, then exits.
 //!
 //! Run as a scheduled ECS task, not inside the web process. A rack info table
-//! build peaks at about 2.4 GB of memory and writes a 1.9 GB file, and the web
-//! task has 1 vCPU and 2 GB -- it does not fit, and a wordmap's 710 MB peak is
-//! a third of that task's memory alongside everything else it is doing. This
+//! build (retired now) peaked at about 2.4 GB of memory and wrote a 1.9 GB
+//! file, which the web task's 1 vCPU and 2 GB could not hold, and a wordmap's
+//! 710 MB peak is a third of that task's memory alongside everything else it
+//! is doing. This
 //! runs in its own task with its own memory and ephemeral storage, the way the
 //! nightly backup does.
 //!

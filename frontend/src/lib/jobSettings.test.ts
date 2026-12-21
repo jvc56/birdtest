@@ -245,7 +245,7 @@ describe('F-SET-1 job settings', () => {
       'Plies Recorded', 'Minimum Iterations per Play', 'Stopping Threshold Rule', 'Sampling Rule',
       'Inference Margin', 'Win % Utility Weight', 'Spread Utility Weight', 'Spread Utility Scale',
       'Time Limit (Seconds)', 'Rollout Finish', 'LAMC', 'RLAMC', 'Movegen Margin', ...SOLVER_LABELS.slice(2),
-      'Wordmap', 'Rack Info Table'
+      'Wordmap'
     ]);
     expect(labels(keySettings([simPlayer, solvingPlayer]))).toEqual(KEY_LABELS);
     // Every key row is a row of the full table too, or toggling would drop it.

@@ -54,8 +54,9 @@ Beside `claim_token`, `job_id`, `min_magpie_version`, `expected_data` and the
   worker still heartbeats, and answers a result for it `{"accepted": false}`;
   a claim taken back so while its worker heartbeats, or a result that late,
   counts against the job as the decline would. The floor is ten minutes
-  because a task's first claim on a machine may build a rack info table, which
-  cannot be stopped part-way.
+  because a task's first claim on a machine may build its derived files first
+  (a rack info table, now retired, took minutes and could not be stopped
+  part-way).
 
 A `games` or `game_pairs` request also states `threading_mode`, after
 `sim_cutoff`: `"igp"` (the default) gives all of a task's threads to one game's
@@ -121,7 +122,7 @@ reads neither key.
 
 Each entry of `expected_data.derived` states, beside its role, name, hash,
 builder and build target, `bytes`: the size of the server's reference build.
-The wordmap and rack info table are a best attempt (MAGPIE
+The wordmap (and the rack info table, now retired) is a best attempt (MAGPIE
 0.1.3): a worker short of disk or memory runs a task without the ones that do
 not fit, which is slower (a static player plays the same moves; a simming
 one's games are equally valid but need not be the same, since the wordmap's
@@ -147,6 +148,20 @@ When the pin moves to a MAGPIE without the table, drop the `wit` entry from
 `expected_data.derived` and set player 1's `use_wit` to `false`, which is what
 the server sends now. The other assignments already state `use_wit: false`
 and pin no `wit` file.
+
+**The rack info table is retired** the same way: MAGPIE measured sims no
+faster with it (within a percent or two) and is dropping it. The server pins
+no `rit` entry, and every player in a request states `"use_rit": false` and
+`"rit_name": null` -- both keys kept for the clients that read them; a newer
+MAGPIE accepts and ignores them and a pinned `rit` entry. `"rit"` is still
+accepted in a result's `derived_skipped`, which older workers send.
+
+`assignment-games.json` also **still pins** a `rit` entry, `NWL23.NWL23`, and
+states `"use_rit": true` and that `rit_name` for player 1, for the same reason:
+the pinned MAGPIE's `contribute` test reads that entry and its `bytes`. When
+the pin moves to a MAGPIE without the table, drop the `rit` entry and set
+player 1's `use_rit` to `false` and `rit_name` to `null`, which is what the
+server sends now. The other assignments already state `use_rit: false`.
 
 ## Capturing
 

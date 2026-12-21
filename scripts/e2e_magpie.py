@@ -29,11 +29,12 @@ Each case is selectable with `--cases` (default: every M case):
   back into MAGPIE.
 - `M-9` Two contributors at once: every task has its own seed, the seeds tile
   the space with no gap, and each worker's claims are its own.
-- `M-10` A `use_rit` job is not dispatched until its rack info table is
-  built; then a real contributor builds a table whose SHA-256 is the one the
-  server recorded, and plays with it. Runs on MAGPIE's two-letter test
+- `M-10` The rack info table is retired. A job whose players have `use_rit`
+  stored, and a wordmap, queues the wordmap alone, and a real contributor
+  plays it without building a table. Passes on a MAGPIE that still has the
+  table and on one that has dropped it. Runs on MAGPIE's two-letter test
   distribution (`CSW21_ab`, `english_ab`), imported from a tarball this script
-  serves as a GitHub stand-in, so the table is small and quick.
+  serves as a GitHub stand-in.
 - `M-11` A worker whose wordmap does not match the hash the server recorded
   declines with `derived_mismatch`, and both digests reach
   `worker_data_gaps`.
@@ -336,7 +337,7 @@ def delete_job(ctx: Context, job_id: str) -> None:
 def build_derived(ctx: Context) -> None:
     """Drains the derived-file build queue once, as the scheduled task does.
 
-    A job whose players ask for a wordmap or a rack info table is not dispatched
+    A job whose players ask for a wordmap is not dispatched
     until the server has built its reference copy and recorded the hash, and
     nothing in the compose stack does that on its own.
     """
@@ -549,7 +550,7 @@ def static_players(ctx: Context) -> dict:
 def wordmap_players(ctx: Context) -> dict:
     data = ctx.data
     return {
-        # A wordmap and no table: M-10 is the rack info table's case.
+        # A wordmap and no table: M-10 is the retired rack info table's case.
         "player1_config_id": create_player(ctx, data, "e2e-wordmap-equity",
                                            {"use_wordmap": True, "use_rit": False}),
         "player2_config_id": create_player(ctx, data, "e2e-wordmap-score",
@@ -1245,13 +1246,15 @@ def case_concurrent(ctx: Context) -> None:
             worker.remove()
 
 
-def case_rack_info_table(ctx: Context) -> None:
+def case_rack_info_table_retired(ctx: Context) -> None:
     """M-10"""
     deactivate_everything(ctx)
     remove_small_data(ctx)
     worker = None
     try:
         data = small_data(ctx)
+        # Both players have `use_rit` stored, as configs from before the table
+        # was retired do, and ask for a wordmap: the job needs that alone.
         players = {
             "player1_config_id": create_player(ctx, data, "e2e-ab-rit-equity",
                                                {"use_rit": True, "use_wordmap": True}),
@@ -1259,60 +1262,28 @@ def case_rack_info_table(ctx: Context) -> None:
                                                {"sort_strategy": "score", "use_rit": True,
                                                 "use_wordmap": True}),
         }
+        stored = {c["name"]: c["use_rit"]
+                  for c in ctx.get("/api/admin/player-configs", "list player configs")
+                  if c["id"] in players.values()}
+        expect(stored == {"e2e-ab-rit-equity": True, "e2e-ab-rit-score": True},
+               f"use_rit as stored (as given): {stored}")
         job_id = create_and_activate(ctx, data, games_body(players, 2))
-        table = "CSW21_ab.CSW21_ab"
-        state = ctx.psql(f"SELECT state FROM derived_data WHERE role = 'rit' AND name = '{table}'")
-        expect(state == "pending", f"the rack info table is {state!r} before any build")
-
-        # Not dispatched while the table is unbuilt: an anonymous claim finds
-        # no work at all, since this is the only active job.
-        claim = requests.post(f"{ctx.args.api}/api/worker/task",
-                              json={"magpie_version": "0.1.3", "board_dim": 15,
-                                    "rack_size": 7, "unsupported_jobs": []},
-                              timeout=30)
-        expect(claim.status_code == 204,
-               f"a job waiting on its table dispatched: {claim.status_code} {claim.text[:300]}")
-        expect(claim_states(ctx, job_id) == [], "a claim was issued before the table was built")
+        roles = ctx.psql(f"SELECT string_agg(role, ',' ORDER BY role) FROM derived_data "
+                         f"WHERE kwg_id = '{data['kwg']}'")
+        expect(roles == "wmp", f"a use_rit job queued {roles!r}, not the wordmap alone")
+        needed = ctx.get(f"/api/admin/jobs/{job_id}/derived-data", "the job's derived files")
+        expect([f["role"] for f in needed] == ["wmp"], f"a use_rit job waits on {needed}")
 
         build_derived(ctx)
-        server_hash = ctx.psql(
-            f"SELECT sha256 FROM derived_data WHERE role = 'rit' AND name = '{table}' "
-            "AND state = 'built'")
-        expect(len(server_hash) == 64, f"no built table recorded: {server_hash!r}")
-
         worker = Worker(ctx, "m10", small=True)
         worker.run(tasks=2)
-        built = list(worker.data.rglob(f"{table}.rit"))
-        expect(len(built) == 1, f"the worker built no {table}.rit: {built}")
-        expect(sha256_file(built[0]) == server_hash,
-               f"the worker's table {sha256_file(built[0])} is not the server's {server_hash}")
-        expect(completed_claims(ctx, job_id) == 2, "the rack-info-table job completed no tasks")
+        built = [p.name for p in worker.data.rglob("*") if p.suffix == ".rit"]
+        expect(built == [], f"the worker built a rack info table nobody asked for: {built}")
+        expect(completed_claims(ctx, job_id) == 2, "the use_rit job completed no tasks")
         stats = ctx.get(f"/api/jobs/{job_id}", "job stats")
         expect(stats["games"]["units_completed"] == 4, f"games: {stats['games']}")
-        log(f"M-10: dispatched only after the build; the worker's {table}.rit matches "
-            f"{server_hash[:12]} and played 4 games with it")
-
-        # A worker whose leaves are not the job's fetches them (MAGPIE 0.2.0)
-        # and builds the table from the fetched file, beside it: the same
-        # bytes as the server's, and nothing built into its own lexica, where
-        # a table of that name would be one made from its own leaves.
-        if fetches_inputs(ctx):
-            worker.remove()
-            worker = Worker(ctx, "m10-fetch", small=True,
-                            altered={"lexica/CSW21_ab.klv2": b"\0"})
-            output = worker.run(tasks=1)
-            expect("fetched lexica/CSW21_ab.klv2 from the server" in output,
-                   f"the leaves were not fetched:\n{output[-3000:]}")
-            built = list(worker.data.rglob(f"{table}.rit"))
-            expect(len(built) == 1 and built[0].parent.parent.parent.name == "birdtest",
-                   f"expected one {table}.rit, beside the fetched leaves: {built}")
-            expect(sha256_file(built[0]) == server_hash,
-                   f"the table built from fetched leaves, {sha256_file(built[0])}, "
-                   f"is not the server's {server_hash}")
-            expect(completed_claims(ctx, job_id) == 3,
-                   f"the worker with fetched leaves completed no task:\n{output[-3000:]}")
-            log("M-10: a worker with other leaves fetched the job's and built the same table "
-                "from them, apart from its own data")
+        log("M-10: a stored use_rit queues no table; the worker played 4 games with the "
+            "wordmap alone")
     finally:
         remove_small_data(ctx)
         if worker:
@@ -1327,8 +1298,8 @@ def case_word_info_table_retired(ctx: Context) -> None:
     try:
         data = small_data(ctx)
         # Player 1 has `use_wit` stored, as a config from before the table was
-        # retired does, and neither asks for a wordmap: the job needs nothing
-        # built.
+        # retired does, and neither asks for a wordmap (nor states `use_rit`,
+        # retired too): the job needs nothing built.
         players = {
             "player1_config_id": create_player(ctx, data, "e2e-ab-wit-equity",
                                                {"use_wit": True, "use_wordmap": False,
@@ -1505,20 +1476,19 @@ def case_best_attempt_tables(ctx: Context) -> None:
         data = small_data(ctx)
         players = {
             "player1_config_id": create_player(ctx, data, "e2e-ab-best-equity",
-                                               {"use_rit": True, "use_wordmap": True}),
+                                               {"use_wordmap": True}),
             "player2_config_id": create_player(ctx, data, "e2e-ab-best-score",
-                                               {"sort_strategy": "score", "use_rit": True,
-                                                "use_wordmap": True}),
+                                               {"sort_strategy": "score", "use_wordmap": True}),
         }
         job_id = create_and_activate(ctx, data, games_body(players, 2))
         build_derived(ctx)
 
-        # A reserve no disk can leave free: every table the players ask for
-        # is skipped, and the tasks run without them.
+        # A reserve no disk can leave free: the wordmap the players ask for is
+        # skipped, and the tasks run without it.
         worker = Worker(ctx, "m19", small=True)
         worker.settings = ["diskreserve 1000000"]
         output = worker.run(tasks=2)
-        expect("skipping the wordmap" in output and "skipping the rack info table" in output,
+        expect("skipping the wordmap" in output,
                f"the worker did not say what it skipped:\n{output[-3000:]}")
         built = [p.name for p in worker.data.rglob("*") if p.suffix in (".wmp", ".rit")]
         expect(built == [], f"the worker built tables it had no room for: {built}")
@@ -1528,12 +1498,12 @@ def case_best_attempt_tables(ctx: Context) -> None:
         skipped = ctx.psql(
             "SELECT string_agg(array_to_string(c.derived_skipped, ','), ' ') FROM task_claims c "
             f"WHERE c.job_id = '{job_id}' AND c.state = 'completed'")
-        expect(skipped == "rit,wmp rit,wmp", f"the claims' derived_skipped: {skipped!r}")
+        expect(skipped == "wmp wmp", f"the claims' derived_skipped: {skipped!r}")
         counted = ctx.get(f"/api/admin/jobs/{job_id}/skipped-tables", "skipped tables")
         roles = {row["role"]: row["tasks"] for row in counted}
-        expect(roles == {"wmp": 2, "rit": 2}, f"the skipped-tables view: {counted}")
-        log("M-19: with no room for them, the worker skipped the wordmap and rack info table, "
-            "played 4 games without them, and the job page counts the skips")
+        expect(roles == {"wmp": 2}, f"the skipped-tables view: {counted}")
+        log("M-19: with no room for it, the worker skipped the wordmap, played 4 games "
+            "without it, and the job page counts the skips")
     finally:
         remove_small_data(ctx)
         if worker:
@@ -1627,7 +1597,7 @@ CASES = {
     "M-6": case_version_floor,
     "M-7": case_positions,
     "M-9": case_concurrent,
-    "M-10": case_rack_info_table,
+    "M-10": case_rack_info_table_retired,
     "M-11": case_derived_mismatch,
     "M-12": case_solvers,
     "M-13": case_word_info_table_retired,

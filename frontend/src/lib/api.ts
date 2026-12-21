@@ -549,6 +549,7 @@ export interface PlayerConfig {
   /** The move generations the player may spend choosing one move; null is no budget. */
   movegens_per_move: number | null;
   use_wordmap: boolean;
+  /** Retired: MAGPIE dropped the rack info table. Stored as given, with no effect. */
   use_rit: boolean;
   /** Retired: MAGPIE dropped the word info table. Stored as given, with no effect. */
   use_wit: boolean;
@@ -674,9 +675,9 @@ export interface BackupStatus {
   recent: BackupRun[];
 }
 
-/** One wordmap or rack info table a job needs, and where its build stands. */
+/** One wordmap a job needs, and where its build stands. */
 export interface JobDerivedFile {
-  /** `wmp` or `rit`. */
+  /** `wmp`. */
   role: string;
   name: string;
   /** `pending` | `building` | `built` | `failed`. */
@@ -686,17 +687,17 @@ export interface JobDerivedFile {
 }
 
 /**
- * A wordmap or rack info table the server builds a reference copy of. (A row
- * with role `wit` is a word info table from before MAGPIE retired it: still
+ * A wordmap the server builds a reference copy of. (A row with role `wit` or
+ * `rit` is a word or rack info table from before MAGPIE retired it: still
  * listed, never buildable, and nothing waits for it.)
  *
- * Neither is shipped — 179 MB and 1.9 GB for CSW24 — so what
+ * None is shipped — a wordmap is 179 MB for CSW24 — so what
  * travels to a worker is the SHA-256 the server's own pinned MAGPIE got from the same
  * inputs. A job that needs one is not dispatched until it is `built`, which is
  * why this page exists: an active job doing nothing usually has a row here.
  */
 export interface DerivedData {
-  /** `wmp` or `rit`; `wit` on a row from before the word info table was retired. */
+  /** `wmp`; `wit` or `rit` on a row from before those tables were retired. */
   role: string;
   /** What the worker loads it as: a lexicon, or `<lexicon>.<leaves>`. */
   name: string;

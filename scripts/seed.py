@@ -386,7 +386,7 @@ def winpct_for(rows: list, letterdist: str) -> Optional[str]:
 
 def player_config(
     client: Client, name: str, sort_strategy: str, data: dict, recorder: str = "best",
-    sim: Optional[dict] = None, wordmap: bool = True, rit: bool = True,
+    sim: Optional[dict] = None, wordmap: bool = True,
 ) -> str:
     """A static player: no simulation parameters, and so no win% model either.
 
@@ -413,8 +413,6 @@ def player_config(
                 "klv_id": data["klv"],
                 "num_plays_recorded": 10,
                 "use_wordmap": wordmap,
-                # A table is built from the wordmap, so no wordmap is no table.
-                "use_rit": rit and wordmap,
                 **(sim or {}),
             },
         ),
@@ -594,19 +592,18 @@ def create_dev_jobs(client: Client, args, data: dict) -> None:
         # exists by name is reused as it is.
         prefix = "ab-" if on_small else ""
 
-        def player(name: str, sort: str, recorder: str = "best", rit: bool = args.rit,
+        def player(name: str, sort: str, recorder: str = "best",
                    sim: Optional[dict] = None) -> str:
             return player_config(client, prefix + name, sort, job_data, recorder=recorder,
-                                 sim=sim, wordmap=args.wordmap, rit=rit)
+                                 sim=sim, wordmap=args.wordmap)
 
         job_type = dev_job_type(job)
         if job_type == "leave_generation":
-            # Static on equity with no rack info table: it measures the leaves
-            # a table would cache. A generation closes once every rack has
+            # Static on equity. A generation closes once every rack has
             # been seen its target number of times -- minutes for the eight
             # english_ab racks, far longer for english's millions.
             # Named apart from the other jobs' static-equity, which has one.
-            return job_data, [player("static-equity-no-rit", "equity", rit=False)], {
+            return job_data, [player("static-equity-no-rit", "equity")], {
                 "num_iterations": 1000, "racks_per_task": 50,
                 "target_rack_counts": [100, 200, 500, 1000, 1000, 1000]}
         if job_type == "opening_rack":
@@ -623,7 +620,6 @@ def create_dev_jobs(client: Client, args, data: dict) -> None:
                 "max_iterations": 200, "time_limit_secs": 0})], {
                 "racks_per_batch": 2 if on_small else 20, "rack_size": 7,
                 "max_results_per_rack": 5, "win_margin": 2, "reissue_top_moves": 10}
-        rit = args.rit
         if DEV_JOB_KINDS[dev_job_kind(job)][1]:
             # A simmer must sort on equity, so the two differ in depth
             # instead. They consider at least the ten plays a captured
@@ -634,13 +630,13 @@ def create_dev_jobs(client: Client, args, data: dict) -> None:
             if not data["winpct"]:
                 raise SeedError(f"{dev_job_name(job)} needs a win% model, and the imported "
                                 "data has none")
-            players = [player(f"sim-{plies}ply", "equity", recorder="all", rit=rit, sim={
+            players = [player(f"sim-{plies}ply", "equity", recorder="all", sim={
                 "winpct_id": data["winpct"], "num_plies": plies, "num_plays": 10,
                 "max_iterations": 200, "time_limit_secs": 0}) for plies in (2, 1)]
             batch = ({"games_per_batch": 2} if job_type == "games" else {"pairs_per_batch": 1})
         else:
-            players = [player("static-equity", "equity", rit=rit),
-                       player("static-score", "score", rit=rit)]
+            players = [player("static-equity", "equity"),
+                       player("static-score", "score")]
             batch = {}
         if job_type == "games":
             # Not acted on before 50,000 games, as the pairs job's test waits
@@ -750,12 +746,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--allocation", type=int, default=100)
     parser.add_argument("--no-wordmap", dest="wordmap", action="store_false",
                         help="players (and the leave-generation bot) play without a wordmap, "
-                             "or the rack info table built from one, so no "
-                             "job waits on the derived-file builder; a player config that "
-                             "already exists by name is reused as it is")
+                             "so no job waits on the derived-file builder; a player config "
+                             "that already exists by name is reused as it is")
     parser.add_argument("--no-rit", dest="rit", action="store_false",
-                        help="players play without a rack info table (about 1.9 GB of disk "
-                             "and of memory per worker process)")
+                        help="retired, with no effect: the rack info table is gone, and no "
+                             "player asks for one")
     parser.add_argument("--dev-job", action="append", default=[], choices=DEV_JOBS,
                         help="instead of --job-type, start with this one of dev.py's jobs; "
                              "repeat for several: leave_generation (six generations), "
@@ -798,10 +793,10 @@ def seed(args) -> None:
     def players_for(job_type: str) -> list:
         if job_type == "opening_rack":
             return [player_config(client, "static-equity-all", "equity", data, recorder="all",
-                                  wordmap=args.wordmap, rit=args.rit)]
+                                  wordmap=args.wordmap)]
         return [
-            player_config(client, "static-equity", "equity", data, wordmap=args.wordmap, rit=args.rit),
-            player_config(client, "static-score", "score", data, wordmap=args.wordmap, rit=args.rit),
+            player_config(client, "static-equity", "equity", data, wordmap=args.wordmap),
+            player_config(client, "static-score", "score", data, wordmap=args.wordmap),
         ]
 
     if args.no_job:

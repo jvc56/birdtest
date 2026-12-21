@@ -96,20 +96,20 @@ The 82 "Not stored" rows break down as follows:
 | 28 | `LETTER_DISTRIBUTION` | `ld` | option | Stored | `jobs.letterdist_id` ([L417](backend/migrations/0001_initial.sql#L417)), sent as `letter_distribution` |
 | 29 | `LEXICON` | `lex` | option | Stored (per-player form) | Global form of `l1`/`l2`: `player_configs.kwg_id` ([L559](backend/migrations/0001_initial.sql#L559)) on each player config. |
 | 30 | `USE_WMP` | `wmp` | option | Stored (per-player form) | Global form of `w1`/`w2`: `player_configs.use_wordmap` ([L594](backend/migrations/0001_initial.sql#L594)) on each player config. |
-| 31 | `USE_RIT` | `rit` | option | Stored (per-player form) | Global form of `rit1`/`rit2`: `player_configs.use_rit` ([L595](backend/migrations/0001_initial.sql#L595)) on each player config. |
-| 32 | `USE_MMAP_FOR_RIT` | `ritmmap` | option | Not stored | Worker-local; doesn't change what a task computes. (`contribute` mmaps tables unless the contributor turns it off.) |
+| 31 | `USE_RIT` | `rit` | option | Stored, retired (no effect) | Global form of `rit1`/`rit2`: `player_configs.use_rit` ([L595](backend/migrations/0001_initial.sql#L595)) is still stored and returned, but the rack info table is retired: every assignment says `use_rit: false`, and no table is built or pinned. |
+| 32 | `USE_MMAP_FOR_RIT` | `ritmmap` | option | Not stored | Worker-local, and moot: the rack info table is retired. |
 | 33 | `USE_WIT` | `wit` | option | Stored (per-player form) | Global form of `wit1`/`wit2`: `player_configs.use_wit` ([L596](backend/migrations/0001_initial.sql#L596)) on each player config. Retired: stored, with no effect; every request states `use_wit: false`. |
 | 34 | `LEAVES` | `leaves` | option | Stored (per-player form) | Global form of `k1`/`k2`: `player_configs.klv_id` ([L560](backend/migrations/0001_initial.sql#L560)) on each player config. |
 | 35 | `P1_LEXICON` | `l1` | option | Stored | `player_configs.kwg_id` ([L559](backend/migrations/0001_initial.sql#L559)) on each player config |
 | 36 | `P1_USE_WMP` | `w1` | option | Stored | `player_configs.use_wordmap` ([L594](backend/migrations/0001_initial.sql#L594)) on each player config |
-| 37 | `P1_USE_RIT` | `rit1` | option | Stored | `player_configs.use_rit` ([L595](backend/migrations/0001_initial.sql#L595)) on each player config; the table's hash comes from `derived_data` ([L308](backend/migrations/0001_initial.sql#L308)) (role `rit`) |
+| 37 | `P1_USE_RIT` | `rit1` | option | Stored, retired (no effect) | `player_configs.use_rit` ([L595](backend/migrations/0001_initial.sql#L595)) is stored and returned with no effect: every assignment says `use_rit: false` and `rit_name: null`, and no `derived_data` row of role `rit` is requested. |
 | 38 | `P1_USE_WIT` | `wit1` | option | Stored | `player_configs.use_wit` ([L596](backend/migrations/0001_initial.sql#L596)) on each player config. Retired: stored, with no effect; every request states `use_wit: false`, and no table is built or pinned (old `derived_data` rows of role `wit` are inert) |
 | 39 | `P1_LEAVES` | `k1` | option | Stored | `player_configs.klv_id` ([L560](backend/migrations/0001_initial.sql#L560)) on each player config |
 | 40 | `P1_MOVE_SORT_TYPE` | `s1` | option | Stored | `player_configs.sort_strategy` ([L548](backend/migrations/0001_initial.sql#L548)) on each player config |
 | 41 | `P1_MOVE_RECORD_TYPE` | `r1` | option | Stored | `player_configs.recorder_type` ([L547](backend/migrations/0001_initial.sql#L547)) on each player config |
 | 42 | `P2_LEXICON` | `l2` | option | Stored | `player_configs.kwg_id` ([L559](backend/migrations/0001_initial.sql#L559)) on each player config |
 | 43 | `P2_USE_WMP` | `w2` | option | Stored | `player_configs.use_wordmap` ([L594](backend/migrations/0001_initial.sql#L594)) on each player config |
-| 44 | `P2_USE_RIT` | `rit2` | option | Stored | `player_configs.use_rit` ([L595](backend/migrations/0001_initial.sql#L595)) on each player config; the table's hash comes from `derived_data` ([L308](backend/migrations/0001_initial.sql#L308)) (role `rit`) |
+| 44 | `P2_USE_RIT` | `rit2` | option | Stored, retired (no effect) | `player_configs.use_rit` ([L595](backend/migrations/0001_initial.sql#L595)) is stored and returned with no effect: every assignment says `use_rit: false` and `rit_name: null`, and no `derived_data` row of role `rit` is requested. |
 | 45 | `P2_USE_WIT` | `wit2` | option | Stored | `player_configs.use_wit` ([L596](backend/migrations/0001_initial.sql#L596)) on each player config. Retired: stored, with no effect; every request states `use_wit: false`, and no table is built or pinned (old `derived_data` rows of role `wit` are inert) |
 | 46 | `P2_LEAVES` | `k2` | option | Stored | `player_configs.klv_id` ([L560](backend/migrations/0001_initial.sql#L560)) on each player config |
 | 47 | `P2_MOVE_SORT_TYPE` | `s2` | option | Stored | `player_configs.sort_strategy` ([L548](backend/migrations/0001_initial.sql#L548)) on each player config |
@@ -576,11 +576,11 @@ Every label is in Title Case, and the player-config form uses the same names, wi
 | 30 | Nested Depth | `peg_nested_max_depth` | `pegndepth` | the same |
 | 31 | Nested Strides | `peg_nested_strides` | `pegnstrides` | the same |
 | 32 | Wordmap | `use_wordmap` | `w1`/`w2` (`wmp`) | n/a |
-| 33 | Rack Info Table | `use_rit` | `rit1`/`rit2` (`rit`) | n/a (leave jobs refuse it) |
 
-`use_wit` (`wit1`/`wit2`, `wit`) has no row: the word info table is retired,
-the stored value has no effect, and it is neither shown nor counted as a
-difference between two players.
+`use_wit` (`wit1`/`wit2`, `wit`) and `use_rit` (`rit1`/`rit2`, `rit`) have no
+row: the word and rack info tables are retired, the stored values have no
+effect, and neither is shown nor counted as a difference between two
+players.
 
 How the "Never read by" column affects the display:
 
@@ -606,10 +606,9 @@ search in a few words heads the table instead -- under each player's name in
 a job's table, beside the name on a config's page, and in `playersLine` on
 the job page -- leaving out what the job never reads.
 
-Wordmap and rack info table come last. They only make move
-generation faster: a wordmap is exact, and both are
-checked against the hash pinned in `derived_data`. Neither changes which
-move is played.
+Wordmap comes last. It only makes move generation faster: it is exact,
+and checked against the hash pinned in `derived_data`. It does not change
+which move is played.
 
 ## Coverage check
 
@@ -665,7 +664,7 @@ type:
 | `pegndepth` | Player 29 |
 | `pegnstrides` | Player 30 |
 | `w1`, `w2`, `wmp` | Player 31 |
-| `rit1`, `rit2`, `rit` | Player 32 |
+| `rit1`, `rit2`, `rit` | Retired: stored (`use_rit`), not displayed |
 | `wit1`, `wit2`, `wit` | Retired: stored (`use_wit`), not displayed |
 
 The **Recorded** rows are not settings, so they appear in neither list:

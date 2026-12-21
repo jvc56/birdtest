@@ -50,9 +50,9 @@
   // whatever a worker's own process happens to have, which can differ across
   // workers.
   let useWordmap = true;
-  let useRit = true;
-  // No word info table (-wit) choice: MAGPIE retired it, the setting has no
-  // effect, and the server stores false for a config that does not state it.
+  // No word info table (-wit) or rack info table (-rit) choice: MAGPIE retired
+  // both, the settings have no effect, and the server stores false for a
+  // config that does not state them.
   // Blank means "MAGPIE's default" (see optionalNumber).
   const optional = optionalNumber;
   let minPlayIterations: number | '' = '';
@@ -202,7 +202,6 @@
         // Any player may state one; blank is no budget.
         movegens_per_move: optional(movegensPerMove),
         use_wordmap: useWordmap,
-        use_rit: useRit,
         // Left blank, the server writes MAGPIE's default into the config. These
         // are simulation settings, which a static player states none of: the
         // server refuses one that does.
@@ -631,19 +630,6 @@
         <input type="checkbox" bind:checked={useWordmap} />
         Wordmap (-w)
       </label>
-      <label class="flex items-end gap-2 text-sm">
-        <input type="checkbox" bind:checked={useRit} />
-        Rack Info Table (-rit)
-      </label>
-      {#if useRit}
-        <p class="col-span-2 text-sm text-muted-foreground">
-          The server builds this player's table from its lexicon and leaves before any
-          job using it can dispatch — a few minutes, once per pair. Watch it at
-          <a class="underline" href="/admin/derived-data">derived data</a>. Contributors
-          build their own copy, which costs about 1.9&nbsp;GB of disk and of memory (shared by
-          workers on one machine).
-        </p>
-      {/if}
       <div>
         <label class="label" for="minpi">Minimum Iterations per Play (-mi)</label>
         <input

@@ -7,7 +7,7 @@
   import StatusPill from './StatusPill.svelte';
 
   /**
-   * The wordmaps and rack info tables a job waits on. A job that needs one is
+   * The wordmaps a job waits on. A job that needs one is
    * not handed out until the server's copy is built, and nothing else on the
    * job page moves while it waits (no claims, so no live payloads), so this
    * reads again every few seconds while a file is queued or building, and
@@ -66,8 +66,8 @@
     {:else if waiting.length}
       <p class="text-sm">
         The server is building {waiting.length === 1 ? 'a file' : 'files'} this job needs; no work
-        is handed out until {waiting.length === 1 ? 'it is' : 'they are'} built. A rack info table
-        takes one to three minutes.
+        is handed out until {waiting.length === 1 ? 'it is' : 'they are'} built. A wordmap takes a
+        couple of seconds.
       </p>
     {:else}
       <p class="text-sm text-muted-foreground">

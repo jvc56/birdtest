@@ -39,6 +39,7 @@ export interface PlayerSettings {
   /** The move generations the player may spend choosing one move; null is no budget. */
   movegens_per_move: number | null;
   use_wordmap: boolean;
+  /** Retired (MAGPIE dropped the rack info table): stored, with no effect, and not shown. */
   use_rit: boolean;
   /** Retired (MAGPIE dropped the word info table): stored, with no effect, and not shown. */
   use_wit: boolean;
@@ -425,10 +426,10 @@ const PLAYER_ROWS: PlayerRowSpec[] = [
   { id: 'peg_nested_cand_caps', label: 'Nested Caps', value: (p) => list(p.peg_nested_cand_caps) },
   { id: 'peg_nested_max_depth', label: 'Nested Depth', value: field('peg_nested_max_depth') },
   { id: 'peg_nested_strides', label: 'Nested Strides', value: (p) => list(p.peg_nested_strides) },
-  { id: 'use_wordmap', label: 'Wordmap', value: field('use_wordmap') },
-  // No `use_wit` row: the word info table is retired and the setting has no
-  // effect, so two players that differ only in it do not differ.
-  { id: 'use_rit', label: 'Rack Info Table', value: field('use_rit') }
+  // No `use_wit` or `use_rit` row: the word and rack info tables are retired
+  // and the settings have no effect, so two players that differ only in them
+  // do not differ.
+  { id: 'use_wordmap', label: 'Wordmap', value: field('use_wordmap') }
 ];
 
 /** A player setting: one value per player, and whether the players differ in it. */
