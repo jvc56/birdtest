@@ -1,6 +1,7 @@
 -- RUNBOOK.md §2.0: clear what a job purged by mistake has generated since,
 -- before §2.2 copies the old rows back. Deactivate the job first (0% on the
--- admin allocation page, or the API); this refuses an active one.
+-- admin allocation page, or the API); this refuses an active one, and one with
+-- an archive, whose rows come back another way (RUNBOOK, "Archiving a job").
 --
 --   scripts/prod-psql.sh -v job=<the job's id> scripts/ops-sql/clear-job.sql
 --
@@ -15,7 +16,11 @@ BEGIN;
 -- Which job, so the log says what was cleared; and the refusals.
 SELECT id, title, job_type, status FROM jobs WHERE id = :'job'::uuid;
 SELECT EXISTS (SELECT 1 FROM jobs WHERE id = :'job'::uuid) AS job_exists,
-       EXISTS (SELECT 1 FROM jobs WHERE id = :'job'::uuid AND status = 'active') AS job_active \gset
+       EXISTS (SELECT 1 FROM jobs WHERE id = :'job'::uuid AND status = 'active') AS job_active,
+       EXISTS (SELECT 1 FROM job_archives WHERE job_id = :'job'::uuid AND state <> 'failed') AS job_archived \gset
+\if :job_archived
+DO $$ BEGIN RAISE EXCEPTION 'the job is archived, not purged: nothing here is to be cleared. Its rows come back with restore-job.sh UNARCHIVE=1 (RUNBOOK, "Archiving a job")'; END $$;
+\endif
 \if :job_active
 DO $$ BEGIN RAISE EXCEPTION 'the job is active: set it to 0%% on the admin allocation page first, then run this again'; END $$;
 \endif

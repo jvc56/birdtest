@@ -55,10 +55,11 @@
 # archive began freeing it (no archive there, or one building, serving or
 # failed), with the job completed and holding as many tasks, analyses and
 # standings as the archive's census counted: a copy from while it still ran
-# would replace the archive with part of the job. The rows load as any job's
-# do; the archive's rows go last, in one transaction, so a run stopped part way
-# leaves the archive serving and is resumed by running it again. Its objects
-# stay under `archives/<job>/`.
+# would replace the archive with part of the job. Only what an archive frees is
+# loaded -- the analyses, standings and requests -- and production's other rows
+# stay as they are. The archive's rows go last, in one transaction, so a run
+# stopped part way leaves the archive serving and is resumed by running it
+# again. Its objects stay under `archives/<job>/`.
 #
 # A deleted job is restored whole: before its rows, whichever of the input-data
 # rows, player configs, jobs row (made inactive) and config row it needs are
@@ -265,6 +266,24 @@ TABLES=(
   "leave_generation_transitions|job_id = '$job'"
 )
 
+stale_hint="the job wrote rows since the purge (do RUNBOOK §2.0, then run this again); or, for a leave job run again after a stop, a merge folded its staged rows in since (do §2.0 and run it from the start)"
+if [[ "$unarchive" == 1 ]]; then
+  # What an archive frees, and nothing else: production kept the rest, and its
+  # rows are the later ones (a claim open in the dump lapsed at the export).
+  # The consensus settings are there to be compared: standings from before an
+  # edit of them are not the ones that were archived.
+  TABLES=(
+    "job_opening_rack_config|job_id = '$job'"
+    "opening_rack_requests|task_id IN ($TASKS)"
+    "position_analysis_records|job_id = '$job'"
+    "position_analysis_moves|record_id IN ($RECORDS)"
+    "position_analysis_plies|move_id IN ($MOVES)"
+    "position_analysis_inference|record_id IN ($RECORDS)"
+    "opening_rack_progress|job_id = '$job'"
+  )
+  stale_hint="the scratch copy is not of the job as it was archived: its consensus settings, say, were edited after this dump. Use a later one, from before the archive began freeing it. Do not run RUNBOOK §2.0, which is for a purged job: the archive still serves this one"
+fi
+
 rm -rf "${work:?}"/*
 for entry in "${TABLES[@]}"; do
   table=${entry%%|*} filter=${entry#*|}
@@ -273,7 +292,7 @@ for entry in "${TABLES[@]}"; do
     || { echo "stopped: could not dump $table from the scratch copy" >&2; exit 1; }
 done
 du -ch "$work"/* | sort -h | tail -6   # the job's own rows, largest last
-[[ -s "$work/jobs" ]] || { echo "stopped: the scratch copy holds no job $job -- a wrong id, or SCRATCH_URL pointing at production" >&2; exit 1; }
+[[ "$unarchive" == 1 || -s "$work/jobs" ]] || { echo "stopped: the scratch copy holds no job $job -- a wrong id, or SCRATCH_URL pointing at production" >&2; exit 1; }
 if [[ "${COPYBACK_DUMP_ONLY:-}" == 1 ]]; then
   echo "dumped only; compare the sizes above with FreeStorageSpace (RUNBOOK §2.2)"
   exit 0
@@ -346,7 +365,7 @@ BEGIN
    WHERE t.$first IS NULL OR ($by_key_only IS NOT TRUE AND row(t.*) IS DISTINCT FROM row(r.*));
   IF differing > 0 THEN
     RAISE EXCEPTION '% of these rows are not in $table as dumped: another row holds their key, or one of their unique values', differing
-      USING HINT = 'the job wrote rows since the purge (do RUNBOOK §2.0, then run this again); or, for a leave job run again after a stop, a merge folded its staged rows in since (do §2.0 and run it from the start)';
+      USING HINT = '${stale_hint//\'/\'\'}';
   END IF;
 END
 \$check\$;

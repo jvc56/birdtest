@@ -4890,8 +4890,9 @@ CloudWatch metrics when `AWS_S3_ENDPOINT` points at a stand-in object store
   changes nothing; the sequences end past the restored ids; a copy from before
   a migration has the files production ran, and no others, run on it first, and
   its rows come back as they made production's; an archive undone from a copy
-  with all the archive counted, and not from one of the job unfinished or in
-  part. *(Covered:
+  with all the archive counted, one holding a claim that lapsed since included,
+  and not from one of the job unfinished, in part or with other consensus
+  settings, and §2.0's `clear-job.sql` refuses an archived job. *(Covered:
   `scripts/restore-job-check.sh`.)* (Thirty-first audit: §2.2 was a pasted loop
   that loaded each table in one statement, whose foreign-key queue -- 12 bytes
   a row, measured -- would exhaust a `db.t4g.micro` on a large job, and whose

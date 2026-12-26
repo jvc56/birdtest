@@ -26,7 +26,8 @@
 #     standings come back as the migrations made production's, and an archive
 #     is undone from it; one with a migration production lacks is refused;
 #   - an archive is not undone from a copy of the job unfinished, or of part
-#     of it;
+#     of it, or with other consensus settings; it is from one with a claim
+#     still open that lapsed since, and §2.0 refuses an archived job;
 #   - COPYBACK_DUMP_ONLY loads nothing;
 #   - a row production holds under a restored row's key with other contents --
 #     a generation re-seeded because §2.0 was skipped -- stops it, with that
@@ -241,6 +242,8 @@ INSERT INTO jobs (id, job_type, status, allocation, variant,
 SELECT '00000000-0000-0000-0000-00000000000e', 'opening_rack', 'completed', 0, 'classic',
        (SELECT id FROM input_data WHERE role = 'letterdist'), (SELECT id FROM input_data WHERE role = 'layout'),
        (SELECT id FROM users), 50, 0.1, 30;
+INSERT INTO job_opening_rack_config (job_id, player_config_id, total_racks)
+VALUES ('00000000-0000-0000-0000-00000000000e', '00000000-0000-0000-0000-0000000000f2', 30);
 INSERT INTO tasks (job_id, seed, state, accepted_count)
 SELECT '00000000-0000-0000-0000-00000000000e', s, 'completed', 1 FROM generate_series(0, 29) s;
 INSERT INTO task_claims (task_id, job_id, claim_token, state, claimed_by_user_id, completed_at)
@@ -540,6 +543,17 @@ if out=$(restore "$ARCHIVED" UNARCHIVE=1 SCRATCH_URL="postgresql:///$LATE?user=$
   fail "unarchived from a copy taken after the archive freed the job: $out"
 fi
 [[ "$out" == *"taken after the archive began freeing"* ]] || fail "not told why: $out"
+# A dump from before the job's final export: it holds a dead worker's claim
+# open, which the export lapsed in production.
+val "$SCRATCH" "WITH t AS (UPDATE tasks SET state = 'claimed', accepted_count = 0, active_claim_count = 1
+                           WHERE job_id = '$ARCHIVED' AND seed = 0 RETURNING id)
+                UPDATE task_claims c SET state = 'claimed', completed_at = NULL FROM t WHERE c.task_id = t.id" >/dev/null
+val "$SCRATCH" "UPDATE job_opening_rack_config SET consensus_pct = 90 WHERE job_id = '$ARCHIVED'" >/dev/null
+if out=$(restore "$ARCHIVED" UNARCHIVE=1); then fail "unarchived over other consensus settings: $out"; fi
+[[ "$out" == *"not in job_opening_rack_config as dumped"*"Do not run RUNBOOK §2.0"* ]] || fail "not told why: $out"
+val "$SCRATCH" "UPDATE job_opening_rack_config SET consensus_pct = 100 WHERE job_id = '$ARCHIVED'" >/dev/null
+if out=$(psql_ -d "$PROD" -v job="$ARCHIVED" -f - < "$HERE/ops-sql/clear-job.sql" 2>&1); then fail "cleared an archived job: $out"; fi
+[[ "$out" == *"the job is archived, not purged"* ]] || fail "not told why: $out"
 out=$(restore "$ARCHIVED" UNARCHIVE=1) || fail "the unarchive failed: $(tail -5 <<<"$out")"
 [[ "$out" == *"restored and unarchived"* ]] || fail "unexpected summary: $out"
 [[ "$(digest "$PROD" "$ARCHIVED") $(standings "$PROD")" == "$want_archived" ]] \
