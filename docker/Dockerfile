@@ -3,7 +3,7 @@
 # The commit this image's hashes are produced by, declared once for every
 # stage (each takes it with a bare `ARG MAGPIE_COMMIT`). CI reads it from this
 # line. MIN_MAGPIE_VERSION must never exceed the version this commit reports.
-ARG MAGPIE_COMMIT=749963349fc69f309d9de554f22e7c38cae39408
+ARG MAGPIE_COMMIT=7bfe6bc38a63441feae55d5c27f529ab2e7de632
 #
 # The backend, the derived-data builder, and the end-to-end suite's fake
 # worker.
