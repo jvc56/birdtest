@@ -11,7 +11,8 @@ const staticPlayer: PlayerSettings = {
   utility_w_winpct: null, utility_w_spread: null, utility_spread_scale: null, movegen_margin: 5,
   endgame_plies: 0, peg_max_bag: 0, peg_stage_top_k: null, peg_scenario_stride: null,
   peg_opp_model: null, peg_nested: null, peg_nested_cand_caps: null, peg_nested_max_depth: null,
-  peg_nested_strides: null, sim_finish: null, lamc: null, rlamc: null, opening_book: null
+  peg_nested_strides: null, sim_finish: null, lamc: null, rlamc: null, opening_book: null,
+  play_chooser: null, inference_steer: null, pat: null, inference_temperatures: null, peg_adjust: null
 };
 const solvingPlayer: PlayerSettings = {
   ...staticPlayer, role: 'player 2', id: 'p3', name: 'solver-NWL23',
@@ -24,7 +25,7 @@ const simPlayer: PlayerSettings = {
   num_plies: 4, max_iterations: 1000, stopping_pct: 99, use_inference: true,
   time_limit_secs: 30, min_play_iterations: 100, threshold: 'gk16', sampling_rule: 'round_robin',
   inference_margin: 0, utility_w_winpct: 1, utility_w_spread: 0, utility_spread_scale: 1,
-  sim_finish: false, lamc: { enabled: false }, rlamc: { enabled: false }
+  sim_finish: false, lamc: { enabled: false }, rlamc: { enabled: false }, inference_steer: { enabled: false }
 };
 const config: JobConfig = {
   job: {
@@ -337,6 +338,56 @@ describe('F-SET-1 job settings', () => {
       expect(unusedPlayerSettings({ ...config, job: { ...config.job, job_type } }).has('opening_book')).toBe(true);
     }
     expect(unusedPlayerSettings(config).has('opening_book')).toBe(false);
+  });
+
+  it('shows a PlayChooser player as what PlayChooser reads, not as a static player', () => {
+    const chooser: PlayerSettings = {
+      ...staticPlayer, id: 'p7', name: 'chooser', win_pct: 'winpct_english', movegens_per_move: 600000,
+      num_plays_recorded: 5, inference_margin: 5, utility_w_winpct: 1, utility_w_spread: 0.5,
+      utility_spread_scale: 100, play_chooser: { book: 'CSW24' }, pat: 'CSW24',
+      inference_temperatures: 'CSW24_inftemp', peg_adjust: 'CSW24_pegadjust'
+    };
+    expect(playerSummary(chooser)).toBe(
+      'PlayChooser, CSW24 opening book if installed · ' +
+        'PAT weights, inference temperatures, pre-endgame adjustments · 600,000 movegens a move'
+    );
+    expect(playerSummary({ ...chooser, play_chooser: { book: null }, pat: null, inference_temperatures: null, peg_adjust: null }))
+      .toBe('PlayChooser · 600,000 movegens a move');
+
+    const rows = playerRows([chooser, staticPlayer]);
+    const values = (label: string) => byLabel(rows, label).values;
+    expect(values('PlayChooser')).toEqual(['yes (CSW24 opening book if installed)', 'no']);
+    for (const label of ['Moves Generated', 'Plies', 'Uses Inference', 'Uses Preendgame', 'Uses Endgame']) {
+      expect(values(label)[0], label).toBe('chosen per move');
+    }
+    // What it reads, which a static player has none of; a table's row only beside a player with one.
+    expect(values('Win % Model')).toEqual(['winpct_english', '—']);
+    expect(values('Spread Utility Weight')).toEqual(['0.5', '—']);
+    expect(values('Plies Recorded')).toEqual(['2', '—']);
+    expect(values('PAT Weights')).toEqual(['CSW24', 'none']);
+    // With temperatures MAGPIE reads no margin.
+    expect(values('Inference Margin')).toEqual(['not used', '—']);
+    // A simmer's settings are not listed: no player here has any.
+    for (const label of ['Maximum Total Iterations', 'LAMC', 'Stopping %']) expect(labels(rows)).not.toContain(label);
+    expect(labels(playerRows([staticPlayer, simPlayer]))).not.toEqual(expect.arrayContaining(['PlayChooser']));
+    expect(labels(playerRows([simPlayer]))).not.toContain('PAT Weights');
+
+    // It spends its budget, so the row is live in a job with one.
+    const job = { ...config, players: [chooser, staticPlayer] };
+    expect(unusedPlayerSettings(job).has('movegens_per_move')).toBe(false);
+  });
+
+  it("shows a simmer's steering, and only where a player steers", () => {
+    const steered: PlayerSettings = {
+      ...simPlayer, id: 'p8', name: 'steered', inference_temperatures: 'NWL23_inftemp',
+      inference_steer: { enabled: true, racks: 1500, rollouts: 60, max_bag: 20 }
+    };
+    expect(playerSummary(steered)).toContain('steered inference');
+    expect(playerSummary(simPlayer)).not.toContain('steered');
+    expect(byLabel(keySettings([simPlayer, steered, staticPlayer]), 'Steers Inference').values).toEqual([
+      'no', 'yes (1,500 racks, 60 rollouts, bag ≤ 20)', '—'
+    ]);
+    expect(labels(playerRows([simPlayer, staticPlayer]))).not.toContain('Steers Inference');
   });
 
   it("shows a simmer's rollout search, each search's settings only where one is on, and a job's static opening", () => {

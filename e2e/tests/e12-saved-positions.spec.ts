@@ -120,12 +120,12 @@ test('E-12: anyone draws saved positions at random and searches them by rack', a
   await expect(shown.getByTestId('position-rack')).toHaveText(rack);
   await expect(board).toBeVisible();
   const searching = page.getByTestId('rack-search');
-  const next = searching.getByRole('button', { name: 'Next', exact: true });
+  const next = searching.getByRole('button', { name: 'Next match', exact: true });
   if (await next.isVisible()) {
     await next.click();
     await expect(page.getByText(`Position 2 with the rack ${rack}`)).toBeVisible();
     await expect(shown.getByTestId('position-rack')).toHaveText(rack);
-    await searching.getByRole('button', { name: 'Previous', exact: true }).click();
+    await searching.getByRole('button', { name: 'Previous match', exact: true }).click();
     await expect(page.getByText(`Position 1 with the rack ${rack}`)).toBeVisible();
   }
 
@@ -133,6 +133,68 @@ test('E-12: anyone draws saved positions at random and searches them by rack', a
   await page.getByRole('button', { name: 'Search' }).click();
   await expect(page.getByText('No saved position has the rack QQQQQQQ.')).toBeVisible();
   await expect(shown).toHaveCount(0);
+});
+
+/**
+ * E-12c: a game is stepped through from its first saved turn to its last, by
+ * the buttons under the search and by the arrow keys, on one request a game.
+ */
+test('E-12c: anyone opens a random game and steps through it', async ({ browser }) => {
+  const signedOut = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+  const page = await signedOut.newPage();
+  const fetched: string[] = [];
+  page.on('request', (request) => {
+    const { pathname } = new URL(request.url());
+    if (pathname.startsWith(`/api/jobs/${jobId}/games/`)) fetched.push(pathname);
+  });
+  await page.goto(`/jobs/${jobId}`);
+  const steps = page.getByTestId('game-steps');
+  const turn = page.getByTestId('game-turn');
+  const step = (name: string) => steps.getByRole('button', { name, exact: true });
+  const board = page.getByTestId('board');
+  await expect(steps).toBeVisible();
+
+  // A random game opens at its first turn, on an empty board but for the
+  // move about to be played, and says how long the game is.
+  await page.getByRole('button', { name: 'Random game' }).click();
+  await expect(turn).toHaveText(/^Turn 1 of \d+$/);
+  const last = Number((await turn.innerText()).split(' ').pop());
+  expect(last).toBeGreaterThanOrEqual(18);
+  expect(last).toBeLessThanOrEqual(26);
+  await expect(board.locator('.tile:not(.played)')).toHaveCount(0);
+  await expect(step('Go to start')).toBeDisabled();
+  await expect(step('Previous turn')).toBeDisabled();
+
+  await step('Next turn').click();
+  await expect(turn).toHaveText(`Turn 2 of ${last}`);
+  await page.keyboard.press('ArrowRight');
+  await expect(turn).toHaveText(`Turn 3 of ${last}`);
+  await page.keyboard.press('ArrowLeft');
+  await expect(turn).toHaveText(`Turn 2 of ${last}`);
+  await step('Go to end').click();
+  await expect(turn).toHaveText(`Turn ${last} of ${last}`);
+  await expect(step('Next turn')).toBeDisabled();
+  await expect(step('Go to end')).toBeDisabled();
+  await step('Previous turn').click();
+  await expect(turn).toHaveText(`Turn ${last - 1} of ${last}`);
+  await step('Go to start').click();
+  await expect(turn).toHaveText(`Turn 1 of ${last}`);
+  // An arrow in the rack box moves its cursor, not the game.
+  await page.getByLabel('Rack').fill('AB');
+  await page.getByLabel('Rack').press('ArrowRight');
+  await expect(turn).toHaveText(`Turn 1 of ${last}`);
+  // The whole game came with the first click.
+  expect(fetched).toEqual([`/api/jobs/${jobId}/games/random`]);
+
+  // From a random position, which does not know its game's length yet, the
+  // first step fetches the game it is in.
+  await page.reload();
+  await expect(turn).toHaveText(/^Turn \d+$/);
+  await step('Go to end').click();
+  await expect(turn).toHaveText(/^Turn (\d+) of \1$/);
+  expect(fetched).toHaveLength(2);
+  expect(fetched[1]).toMatch(/\/games\/[0-9a-f-]{36}\/\d+$/);
+  await signedOut.close();
 });
 
 test('E-12b: the board fits a phone', async ({ browser }) => {

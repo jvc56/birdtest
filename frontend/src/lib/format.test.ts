@@ -405,6 +405,9 @@ describe('F-FMT-17 leavePlayerConflict', () => {
       'static solves endgames; leave generation plays statically on equity, without endgame solving.'
     );
     expect(leavePlayerConflict({ ...player, endgame_plies: 0 })).toBeNull();
+    // It has no plies either, and is not static.
+    expect(leavePlayerConflict({ ...player, play_chooser: { book: null } })).toContain('plays with PlayChooser');
+    expect(leavePlayerConflict({ ...player, play_chooser: null })).toBeNull();
   });
 });
 

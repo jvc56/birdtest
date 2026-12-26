@@ -6,6 +6,7 @@
  */
 import type { JobType } from '$lib/api';
 import { computeTime, jobTypeLabel, targetsText } from '$lib/format';
+import { STEER_NUMBERS, isStatic, type InferenceSteer, type PlayChooser } from '$lib/playChooser';
 import {
   LAMC_FLAGS,
   LAMC_NUMBERS,
@@ -72,6 +73,17 @@ export interface PlayerSettings {
   rlamc: Rlamc | null;
   /** The opening book it opens each game with (MAGPIE 0.2.0), or null. */
   opening_book: OpeningBook | null;
+  /**
+   * Set for a player whose every move PlayChooser picks (MAGPIE 0.3.0): it has
+   * no plies and no search settings of its own, only what PlayChooser reads.
+   */
+  play_chooser: PlayChooser | null;
+  /** Whether a simmer steers its inferences; null for any other player. */
+  inference_steer: InferenceSteer | null;
+  /** The data tables a simmer or PlayChooser player reads, by name, or null. */
+  pat: string | null;
+  inference_temperatures: string | null;
+  peg_adjust: string | null;
 }
 
 /** A player config as anyone may read it (`GET /api/player-configs`). */
@@ -153,6 +165,26 @@ export function show(value: Value): string {
 /** Whether a player solves its endgames, and so perhaps its pre-endgames. */
 const solves = (p: PlayerSettings) => p.endgame_plies > 0;
 
+/** Whether PlayChooser picks a player's moves, and so how it searches for each. */
+const chooses = (p: PlayerSettings) => !!p.play_chooser;
+
+/** What a setting PlayChooser makes for itself shows for its player. */
+const PER_MOVE = 'chosen per move';
+/** `value` for any player but PlayChooser's. */
+const unlessChosen =
+  (value: (p: PlayerSettings) => string) =>
+  (p: PlayerSettings): string =>
+    chooses(p) ? PER_MOVE : value(p);
+
+/** A player's data tables in a few words, in the order MAGPIE's docs list them; empty for none. */
+function tableNames(p: PlayerSettings): string[] {
+  const names: string[] = [];
+  if (p.pat) names.push('PAT weights');
+  if (p.inference_temperatures) names.push('inference temperatures');
+  if (p.peg_adjust) names.push('pre-endgame adjustments');
+  return names;
+}
+
 /** Whether a player solves its endgames, and to what depth. */
 export function endgameText(p: PlayerSettings): string {
   return solves(p) ? `yes (${p.endgame_plies} plies)` : 'no';
@@ -172,7 +204,9 @@ export function preEndgameText(p: PlayerSettings): string {
  */
 export function playerSummary(p: PlayerSettings, unused: ReadonlySet<string> = NONE): string {
   let search: string;
-  if (p.num_plies === 0) {
+  if (chooses(p)) {
+    search = p.play_chooser?.book ? `PlayChooser, ${p.play_chooser.book} opening book if installed` : 'PlayChooser';
+  } else if (isStatic(p)) {
     search = `static, by ${p.sort_strategy}`;
   } else {
     const parts = [`${p.num_plies}-ply sim`];
@@ -180,7 +214,9 @@ export function playerSummary(p: PlayerSettings, unused: ReadonlySet<string> = N
     if (p.sort_strategy === 'score') parts.push('top plays by score');
     if (p.max_iterations !== null) parts.push(`${p.max_iterations.toLocaleString()} iterations`);
     if (p.stopping_pct !== null) parts.push(`stops at ${p.stopping_pct}%`);
-    if (p.use_inference && !unused.has('use_inference')) parts.push('inference');
+    if (p.use_inference && !unused.has('use_inference')) {
+      parts.push(p.inference_steer?.enabled ? 'steered inference' : 'inference');
+    }
     const rollouts = rolloutSummary(p);
     if (rollouts) parts.push(rollouts);
     search = parts.join(', ');
@@ -191,6 +227,8 @@ export function playerSummary(p: PlayerSettings, unused: ReadonlySet<string> = N
       : [];
   // Its first move, which comes before the rest of the game's search.
   const book = p.opening_book && !unused.has('opening_book') ? [`${p.opening_book.name} opening book`] : [];
+  const tables = tableNames(p);
+  if (tables.length) search += ` · ${tables.join(', ')}`;
   if (unused.has('endgame') || !solves(p)) return [...book, search, ...budget].join(' · ');
   const solving = [`${p.endgame_plies}-ply endgame`];
   if (p.peg_max_bag > 0) solving.push(`PEG ≤${p.peg_max_bag}`);
@@ -293,6 +331,13 @@ export function staticBagText(bag: number): string {
   return bag > 0 ? `until bag ≤ ${bag}` : 'no';
 }
 
+/** A simmer's steering: "no", or its settings. */
+export function steerText(steer: InferenceSteer | null): string {
+  if (!steer?.enabled) return 'no';
+  const [racks, rollouts, bag] = STEER_NUMBERS.map((f) => steer[f.key].toLocaleString());
+  return `yes (${racks} racks, ${rollouts} rollouts, bag ≤ ${bag})`;
+}
+
 /** A player setting as the table lists it. */
 interface PlayerRowSpec {
   /** Names the setting whatever its label says. */
@@ -301,8 +346,10 @@ interface PlayerRowSpec {
   value: (p: PlayerSettings) => string;
   /** A key row: listed by "Key settings only"; the rest only under "All settings". */
   key?: true;
-  /** A simulation setting: "—" for a static player, hidden when all are. */
+  /** A simmer's setting: "—" for any other player, hidden when none simulates. */
   sim?: true;
+  /** One PlayChooser reads too: "—" for a static player, hidden when all are. */
+  evaluates?: true;
   /** Listed only when one of the players has this on (a LAMC or RLAMC setting). */
   when?: (p: PlayerSettings) => boolean;
 }
@@ -380,11 +427,27 @@ const PLAYER_ROWS: PlayerRowSpec[] = [
   { id: 'leaves', label: 'Leaves', value: field('leaves'), key: true },
   { id: 'sort_strategy', label: 'Sorted By', value: field('sort_strategy'), key: true },
   { id: 'recorder_type', label: 'Move Recorder', value: field('recorder_type'), key: true },
-  { id: 'num_plays', label: 'Moves Generated', value: field('num_plays'), key: true },
-  { id: 'num_plies', label: 'Plies', value: field('num_plies'), key: true },
-  { id: 'use_inference', label: 'Uses Inference', value: (p) => (p.use_inference ? 'yes' : 'no'), key: true },
-  { id: 'pre_endgame', label: 'Uses Preendgame', value: (p) => preEndgameText(p), key: true },
-  { id: 'endgame', label: 'Uses Endgame', value: (p) => endgameText(p), key: true },
+  {
+    id: 'play_chooser',
+    label: 'PlayChooser',
+    value: (p) =>
+      p.play_chooser ? (p.play_chooser.book ? `yes (${p.play_chooser.book} opening book if installed)` : 'yes') : 'no',
+    key: true,
+    // Listed only beside a player with one, as the book and the tables are.
+    when: chooses
+  },
+  { id: 'num_plays', label: 'Moves Generated', value: unlessChosen(field('num_plays')), key: true },
+  { id: 'num_plies', label: 'Plies', value: unlessChosen(field('num_plies')), key: true },
+  { id: 'use_inference', label: 'Uses Inference', value: unlessChosen((p) => (p.use_inference ? 'yes' : 'no')), key: true },
+  {
+    id: 'inference_steer',
+    label: 'Steers Inference',
+    value: unlessChosen((p) => (isStatic(p) ? '—' : steerText(p.inference_steer))),
+    key: true,
+    when: (p) => p.inference_steer?.enabled === true
+  },
+  { id: 'pre_endgame', label: 'Uses Preendgame', value: unlessChosen(preEndgameText), key: true },
+  { id: 'endgame', label: 'Uses Endgame', value: unlessChosen(endgameText), key: true },
   {
     id: 'opening_book',
     label: 'Opening Book',
@@ -393,7 +456,22 @@ const PLAYER_ROWS: PlayerRowSpec[] = [
     // Listed only beside a player with one: most never have one.
     when: (p) => p.opening_book !== null
   },
-  { id: 'win_pct', label: 'Win % Model', value: field('win_pct'), sim: true },
+  { id: 'pat', label: 'PAT Weights', value: (p) => p.pat ?? 'none', key: true, when: (p) => !!p.pat },
+  {
+    id: 'inference_temperatures',
+    label: 'Inference Temperatures',
+    value: (p) => p.inference_temperatures ?? 'none',
+    key: true,
+    when: (p) => !!p.inference_temperatures
+  },
+  {
+    id: 'peg_adjust',
+    label: 'Preendgame Adjustments',
+    value: (p) => p.peg_adjust ?? 'none',
+    key: true,
+    when: (p) => !!p.peg_adjust
+  },
+  { id: 'win_pct', label: 'Win % Model', value: field('win_pct'), evaluates: true },
   { id: 'max_iterations', label: 'Maximum Total Iterations', value: field('max_iterations'), sim: true },
   // Any player's: a static one may state it too, though only a simmer or a
   // solver spends more than one generation a move (see unusedPlayerSettings).
@@ -403,15 +481,21 @@ const PLAYER_ROWS: PlayerRowSpec[] = [
   {
     id: 'num_plies_recorded',
     label: 'Plies Recorded',
-    value: (p) => (p.num_plies === 0 ? '—' : show(p.num_plies_recorded))
+    value: (p) => (isStatic(p) ? '—' : show(p.num_plies_recorded))
   },
   { id: 'min_play_iterations', label: 'Minimum Iterations per Play', value: field('min_play_iterations'), sim: true },
   { id: 'threshold', label: 'Stopping Threshold Rule', value: field('threshold'), sim: true },
   { id: 'sampling_rule', label: 'Sampling Rule', value: field('sampling_rule'), sim: true },
-  { id: 'inference_margin', label: 'Inference Margin', value: field('inference_margin'), sim: true },
-  { id: 'utility_w_winpct', label: 'Win % Utility Weight', value: field('utility_w_winpct'), sim: true },
-  { id: 'utility_w_spread', label: 'Spread Utility Weight', value: field('utility_w_spread'), sim: true },
-  { id: 'utility_spread_scale', label: 'Spread Utility Scale', value: field('utility_spread_scale'), sim: true },
+  {
+    id: 'inference_margin',
+    label: 'Inference Margin',
+    // With temperatures MAGPIE weighs every rack and reads no margin.
+    value: (p) => (p.inference_temperatures ? 'not used' : show(p.inference_margin)),
+    evaluates: true
+  },
+  { id: 'utility_w_winpct', label: 'Win % Utility Weight', value: field('utility_w_winpct'), evaluates: true },
+  { id: 'utility_w_spread', label: 'Spread Utility Weight', value: field('utility_w_spread'), evaluates: true },
+  { id: 'utility_spread_scale', label: 'Spread Utility Scale', value: field('utility_spread_scale'), evaluates: true },
   { id: 'time_limit_secs', label: 'Time Limit (Seconds)', value: field('time_limit_secs'), sim: true },
   ...ROLLOUT_ROWS,
   {
@@ -535,7 +619,8 @@ const UNCAPTURED_STATIC_UNUSED: ReadonlySet<string> = new Set([...UNCAPTURED_UNU
 
 /**
  * `unused`, and the movegen budget too when no player of the job can spend
- * it: only a simulation or a solve generates more than once a move.
+ * it: only a simulation or a solve, PlayChooser's among them, generates more
+ * than once a move.
  */
 function withBudget(unused: ReadonlySet<string>, canSpend: boolean): ReadonlySet<string> {
   return canSpend ? unused : new Set([...unused, 'movegens_per_move']);
@@ -544,7 +629,7 @@ function withBudget(unused: ReadonlySet<string>, canSpend: boolean): ReadonlySet
 /** The player settings, by row id, that a job never reads. */
 export function unusedPlayerSettings(c: JobConfig): ReadonlySet<string> {
   const simulates = c.players.some((p) => p.num_plies > 0);
-  const solves = c.players.some((p) => p.endgame_plies > 0);
+  const solves = c.players.some((p) => p.endgame_plies > 0 || chooses(p));
   // A leave job refuses a player that solves, and an opening rack never
   // reaches a small bag: in either only a simulation can spend a budget.
   if (c.job.job_type === 'leave_generation') return withBudget(LEAVE_UNUSED, simulates);
@@ -568,13 +653,14 @@ function marked(rows: SettingRow[], unused: ReadonlySet<string>): SettingRow[] {
 /**
  * The rows that apply to these players: every key row, and of the rest the
  * simulation rows only when one of them simulates (a static player shows "—"
- * in them beside a simmer).
+ * in them beside a simmer), and those PlayChooser reads too beside its player.
  */
 function rowsFor(players: PlayerSettings[], keyOnly: boolean, unused: ReadonlySet<string>): SettingRow[] {
   const simulates = players.some((p) => p.num_plies > 0);
+  const evaluates = players.some((p) => !isStatic(p));
   return marked(
     PLAYER_ROWS.filter((spec) => !keyOnly || spec.key)
-      .filter((spec) => simulates || !spec.sim)
+      .filter((spec) => (simulates || !spec.sim) && (evaluates || !spec.evaluates))
       .filter((spec) => !spec.when || players.some(spec.when))
       .map((spec) => row(spec.id, spec.label, players.map(spec.value))),
     unused

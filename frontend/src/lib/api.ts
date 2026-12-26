@@ -6,6 +6,7 @@
  * which every state-mutating request needs and no read does.
  */
 
+import type { InferenceSteer, PlayChooser } from '$lib/playChooser';
 import type { Lamc, OpeningBook, Rlamc } from '$lib/rolloutSearch';
 
 export class ApiError extends Error {
@@ -183,14 +184,36 @@ export interface PlyStats {
 
 /**
  * An inference of the opponent's leave: how many distinct leaves it found,
- * how many it drew in all, their mean equity, and the most drawn of them (at
- * most ten), most drawn first.
+ * how many it drew in all, their mean equity, and the likeliest of them (at
+ * most ten), likeliest first.
  */
 export interface Inference {
   num_leaves: number;
   total_draws: number;
   average_equity: number;
-  leaves: { leave: string; draws: number; equity: number }[];
+  leaves: {
+    leave: string;
+    draws: number;
+    equity: number;
+    /**
+     * The leave's part of the total likelihood, 0 to 1, when the inference
+     * weighed racks by temperature (MAGPIE 0.3.0): the leaves are then in its
+     * order, and their draws in any. Absent otherwise.
+     */
+    share?: number;
+  }[];
+}
+
+/**
+ * A saved game's positions in turn order, or both of a pair's games, the
+ * lower index first: two lists, since the games can differ in length. Each
+ * turn has at most fifteen ranked moves and the one played, and no `partner`.
+ * The first is not the game's first turn when that move came from an opening
+ * book, which saves no position.
+ */
+export interface SavedGames {
+  task_id: string;
+  games: { game_index: number; positions: SavedPosition[] }[];
 }
 
 /**
@@ -536,7 +559,8 @@ export interface PlayerConfig {
   /**
    * Every setting a task states is stated here: the server fills MAGPIE's
    * defaults in at creation. The nullable ones are simulation settings, null
-   * for a static player (num_plies 0) and set for every simmer.
+   * for a static player and set for every simmer; a PlayChooser player has
+   * the few PlayChooser reads.
    */
   max_iterations: number | null;
   num_plies: number;
@@ -586,6 +610,17 @@ export interface PlayerConfig {
   rlamc: Rlamc | null;
   /** The opening book it opens each game with (MAGPIE 0.2.0), or null. */
   opening_book: OpeningBook | null;
+  /**
+   * Set for a player whose every move PlayChooser picks (MAGPIE 0.3.0): it
+   * has no plies, but a win% model, utility weights and a movegen budget.
+   */
+  play_chooser: PlayChooser | null;
+  /** Whether a simmer steers its inferences; null for any other player. */
+  inference_steer: InferenceSteer | null;
+  /** The data tables a simmer or PlayChooser player reads, as input_data rows. */
+  pat_id: string | null;
+  inftemp_id: string | null;
+  pegadjust_id: string | null;
   created_at: string;
 }
 
@@ -593,7 +628,7 @@ export interface PlayerConfig {
 export interface InputData {
   id: string;
   path: string;
-  role: 'kwg' | 'klv' | 'winpct' | 'letterdist' | 'layout';
+  role: 'kwg' | 'klv' | 'winpct' | 'pat' | 'inftemp' | 'pegadjust' | 'letterdist' | 'layout';
   name: string;
   sha256: string;
   bytes: number;
@@ -896,6 +931,11 @@ export const api = {
     ),
   /** Signed-in users only: one captured position at random, or `null` before any. */
   randomPosition: (id: string) => get<SavedPosition | null>(`/api/jobs/${id}/positions/random`),
+  /** One saved game at random, or a pair's two; `null` before any. */
+  randomGame: (id: string) => get<SavedGames | null>(`/api/jobs/${id}/games/random`),
+  /** Every saved position of one game of a task, with its pair's other game in a game-pairs job. */
+  savedGame: (id: string, taskId: string, gameIndex: number) =>
+    get<SavedGames>(`/api/jobs/${id}/games/${taskId}/${gameIndex}`),
   jobBoard: (id: string) => get<BoardData>(`/api/jobs/${id}/board`),
   publicPlayerConfigs: () => get<import('$lib/jobSettings').PublicPlayerConfig[]>('/api/player-configs'),
   publicPlayerConfig: (id: string) => get<import('$lib/jobSettings').PublicPlayerConfig>(`/api/player-configs/${id}`),
