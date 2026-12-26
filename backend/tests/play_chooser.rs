@@ -609,7 +609,14 @@ async fn a_leaves_share_is_kept_and_exported() {
     solved["analysis"] = json!("endgame");
     solved["num_moves"] = json!(1);
     solved["moves"] = json!([{ "move": "8D M1", "score": 99, "equity": 0.0, "mean_spread": 21.0, "fidelity_plies": 4 }]);
-    let positions = json!([first(0), simmed(1, leaves.clone()), first(1), solved]);
+    // A pre-endgame play it ranked on who wins alone, without a spread.
+    let mut pre_endgame = turn(1, 8, 0, 1);
+    pre_endgame["player"] = json!(1);
+    pre_endgame["analysis"] = json!("peg");
+    pre_endgame["num_moves"] = json!(1);
+    pre_endgame["moves"] =
+        json!([{ "move": "8D M1", "score": 99, "equity": 0.0, "win_percentage": 100.0, "fidelity_plies": 2 }]);
+    let positions = json!([first(0), simmed(1, leaves.clone()), first(1), pre_endgame, solved]);
     let (status, body, _) = submit(&admin.app, games_result(2, 1), positions).await;
     assert_eq!((status, &body), (StatusCode::OK, &json!({ "accepted": true })));
 
@@ -617,6 +624,8 @@ async fn a_leaves_share_is_kept_and_exported() {
     assert_eq!(status, StatusCode::OK, "{page}");
     let kept = page["items"].as_array().unwrap().iter().find(|p| p["turn_number"] == 3).unwrap();
     assert_eq!(kept["inference"]["leaves"], leaves, "{kept}");
+    let kept = page["items"].as_array().unwrap().iter().find(|p| p["turn_number"] == 8).unwrap();
+    assert_eq!((&kept["moves"][0]["mean_spread"], &kept["moves"][0]["fidelity_plies"]), (&Value::Null, &json!(2)), "{kept}");
 
     let (status, exported) = admin.get(&format!("/api/admin/jobs/{job}/results/stream?positions=true")).await;
     assert_eq!(status, StatusCode::OK, "{exported}");

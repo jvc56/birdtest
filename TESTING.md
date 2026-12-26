@@ -2268,6 +2268,10 @@ job creation touches needs one caller here.
   move without a spread, a static one with a spread, an analysis MAGPIE does
   not write) is refused. *(Covered:
   `submissions::solved_positions_keep_their_analysis_spread_and_depth`.)*
+  A PlayChooser player's pre-endgame move may leave its spread out, where the
+  solve ranked it only on who wins: it is stored and shown as unknown.
+  *(Covered: `play_chooser::a_leaves_share_is_kept_and_exported` and
+  `plausibility`'s `a_play_chooser_can_run_any_analysis`.)*
 - `I-SUBMIT-8` An opening-rack result stores one record per requested rack, and
   a result naming a rack the task did not dispatch is rejected — as is one that
   leaves a requested rack out. *(Covered:

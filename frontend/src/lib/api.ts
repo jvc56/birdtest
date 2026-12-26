@@ -159,7 +159,7 @@ export interface SavedPosition {
     iterations: number | null;
     /** A simulation's or a pre-endgame solve's; null for static and endgame. */
     win_percentage: number | null;
-    /** A solve's projected final spread for the mover, in points; null unless solved. */
+    /** A solve's projected final spread for the mover, in points; null unless solved, and for a pre-endgame move ranked only on who wins. */
     mean_spread: number | null;
     /** The endgame depth a solve ranked the move at; null unless solved. */
     fidelity_plies: number | null;

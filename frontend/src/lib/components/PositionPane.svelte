@@ -118,7 +118,7 @@
             {#if showIters}<th class="text-right" title="How often the simulation played the move out">Iters</th>{/if}
             {#each headers as header}<th class="text-right" title={header.title}>{header.label}</th>{/each}
             {#if solved}
-              <th class="text-right" title="The mover's projected final spread">Spread</th>
+              <th class="text-right" title="The mover's projected final spread; none (—) for a move the solve ranked only on who wins">Spread</th>
               <th class="text-right" title="The endgame depth the move was ranked at">Solved Plies</th>
             {/if}
           </tr>

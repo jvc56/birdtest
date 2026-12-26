@@ -458,19 +458,27 @@ pub fn check_analysis(analysis: Analysis, moves: &[MoveEntry], context: &str) ->
             )));
         }
         if solved {
-            let (Some(spread), Some(fidelity)) = (entry.mean_spread, entry.fidelity_plies) else {
-                return Err(AppError::bad_request(format!(
-                    "{context}: a {} analysis of {:?} needs its mean_spread and fidelity_plies",
+            // A pre-endgame may leave the spread out: PlayChooser ranks the
+            // plays its last stage did not reach on who wins alone, which
+            // projects none. (Whose may, `check_analyses_against_players` says.)
+            let needs = |field: &str| {
+                AppError::bad_request(format!(
+                    "{context}: a {} analysis of {:?} needs its {field}",
                     analysis.as_str(),
                     entry.play
-                )));
+                ))
             };
-            finite(spread, &format!("{context}: mean_spread of {:?}", entry.play))?;
-            if spread.abs() > MAX_ABS_EQUITY {
-                return Err(AppError::bad_request(format!(
-                    "{context}: play {:?} has an implausible spread {spread}",
-                    entry.play
-                )));
+            let fidelity = entry.fidelity_plies.ok_or_else(|| needs("fidelity_plies"))?;
+            if let Some(spread) = entry.mean_spread {
+                finite(spread, &format!("{context}: mean_spread of {:?}", entry.play))?;
+                if spread.abs() > MAX_ABS_EQUITY {
+                    return Err(AppError::bad_request(format!(
+                        "{context}: play {:?} has an implausible spread {spread}",
+                        entry.play
+                    )));
+                }
+            } else if analysis != Analysis::Peg {
+                return Err(needs("mean_spread"));
             }
             let deepest = match analysis {
                 Analysis::Peg => MAX_PEG_FIDELITY_PLIES,
@@ -574,6 +582,9 @@ pub fn check_analyses_against_players(
                 let Some(deepest) = deepest_peg else {
                     return refuse(position, "a pre-endgame solve, and no player of this task runs one");
                 };
+                if position.moves.iter().any(|m| m.mean_spread.is_none()) {
+                    return refuse(position, "a pre-endgame play without its mean_spread");
+                }
                 if position.moves.iter().any(|m| m.fidelity_plies.is_some_and(|d| i32::from(d) > deepest)) {
                     return refuse(
                         position,
@@ -870,6 +881,13 @@ mod tests {
         let peg = [solved(12.0, 3, Some(62.5)), solved(-4.0, 0, Some(40.0))];
         assert!(check_analysis(Peg, &peg, "x").is_ok());
         assert!(check_analysis(Peg, &[solved(12.0, 3, None)], "x").is_err());
+        // Its spread may be unknown, which an endgame's never is; its depth not.
+        let no_spread = MoveEntry { mean_spread: None, ..solved(0.0, 3, Some(62.5)) };
+        assert!(check_analysis(Peg, &[no_spread], "x").is_ok());
+        let no_spread = MoveEntry { mean_spread: None, ..solved(0.0, 3, None) };
+        assert!(check_analysis(Endgame, &[no_spread], "x").is_err());
+        let no_depth = MoveEntry { fidelity_plies: None, ..solved(1.0, 3, Some(62.5)) };
+        assert!(check_analysis(Peg, &[no_depth], "x").is_err());
         assert!(check_analysis(Peg, &[solved(f64::NAN, 3, Some(50.0))], "x").is_err());
         assert!(check_analysis(Peg, &[solved(1e9, 3, Some(50.0))], "x").is_err());
         assert!(check_analysis(Peg, &[solved(1.0, 41, Some(50.0))], "x").is_err());
@@ -1044,6 +1062,14 @@ mod tests {
                 "{position:?}"
             );
         }
+        // A pre-endgame play PlayChooser ranked on who wins alone has no
+        // spread; any other player's solve projects one for every play.
+        let mut solver = player(0, None, 6, 2);
+        solver.peg_stage_top_k = Some(vec![32, 16]);
+        let ranked = analysed(Peg, vec![MoveEntry { mean_spread: None, ..solved(0.0, 2, Some(62.5)) }]);
+        assert!(check_analyses_against_players(std::slice::from_ref(&ranked), &[&chooser], "x").is_ok());
+        let why = check_analyses_against_players(&[ranked], &[&solver], "x").unwrap_err();
+        assert!(format!("{why:?}").contains("without its mean_spread"), "{why:?}");
     }
 
     /// An inference of 100 draws whose leaves have these draws and shares.
