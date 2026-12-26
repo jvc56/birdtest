@@ -324,8 +324,11 @@ export function leavePlayerConflict(p: {
   sort_strategy: string;
   /** Absent on a config read before the setting existed: it solves nothing. */
   endgame_plies?: number;
+  /** Set for a PlayChooser player, which has no plies and is not static. */
+  play_chooser?: unknown;
 }): string | null {
   const problems: string[] = [];
+  if (p.play_chooser) problems.push('plays with PlayChooser');
   if (p.num_plies > 0) problems.push(`simulates ${p.num_plies} ${p.num_plies === 1 ? 'ply' : 'plies'}`);
   if (p.sort_strategy !== 'equity') problems.push(`sorts on ${p.sort_strategy}`);
   // A leave game ends before the bag is small enough for either solver.

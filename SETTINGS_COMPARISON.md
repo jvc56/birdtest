@@ -286,6 +286,24 @@ played.
 | `obook` | Derived | `contribute` loads the book a player names, once its bytes match the `book` file the claim pins; one book a game, so a job's two players with books have the same one |
 | `icarry` | Forced off | MAGPIE's default is on, but no job so far was played with it: `contribute` turns it off in every task until birdtest can state it |
 
+### PlayChooser, steering and the data tables (MAGPIE 0.3.0)
+
+`contribute` takes these from a request since MAGPIE 0.3.0 (migration
+`0008_play_chooser.sql`, contract in
+[`play_chooser.rs`](backend/src/play_chooser.rs)). They are for the players of
+games and pairs jobs, and a job with a player that uses any needs a floor of at
+least 0.3.0. This replaces what the list above says of `pc1` and `pc2`.
+
+| MAGPIE argument(s) | Status | birdtest |
+|---|---|---|
+| `pc1`, `pc2` | Stored, on a budget | `player_configs.play_chooser` (JSONB, null for any other player). Not the option's seconds, which would make a player as strong as its machine: a task's PlayChooser spends `movegens_per_move` (`mb1`/`mb2`), which such a player must have. `book` names the opening book it plays where the contributor has one; it is not pinned |
+| `isteer` | Stored | `player_configs.inference_steer` (JSONB) `enabled`, null for a static or PlayChooser player. Off unless the config says otherwise, whatever MAGPIE's default |
+| `isteerracks`, `isteerrollouts`, `isteerbag` | Stored | `player_configs.inference_steer`'s `racks`, `rollouts` and `max_bag`, stated when it is on |
+| `pat`, `pat1`, `pat2` | Stored | `player_configs.pat_id`, null for none |
+| `inftemps`, `inftemps1`, `inftemps2` | Stored | `player_configs.inftemp_id`, null for none; only for a player that infers. With one, `im1`/`im2` is not read |
+| `pegadjust`, `pegadjust1`, `pegadjust2` | Stored | `player_configs.pegadjust_id`, null for none |
+| `otpenalty`, `otperiod` | Not stored | Read only by a PlayChooser clock, which a task's PlayChooser does not have |
+
 ## Settings birdtest accounts for incorrectly
 
 All of these are covered by a column. What was wrong is how the column was
@@ -495,7 +513,7 @@ the same names.
 | 11 | Reanalyse Top Moves ("—" at a maximum of 1) | opening racks | `reissue_top_moves` | the request's `candidates` (MAGPIE 0.1.5) |
 | 12 | Generations | leave | `cardinality(target_rack_counts)` | `leavegen` |
 | 13 | Target Per Rack | leave | `target_rack_counts` | `leavegen` targets |
-| 14 | Sim Cutoff | games, pairs, opening racks | `jobs.sim_cutoff` | `cutoff` |
+| 14 | Sim Cutoff ("not used" where no player simulates by itself: PlayChooser reads none) | games, pairs, opening racks | `jobs.sim_cutoff` | `cutoff` |
 | 14a | Static Opening ("no", or "until bag ≤ 10") | games, pairs | `autoplay_static_bag` | `apstaticbag` (MAGPIE 0.2.0) |
 | 15 | Minimum Games / Minimum Pairs | games, pairs with the test on | `min_games` / `min_pairs` | n/a |
 | 16 | Games Per Task / Pairs Per Task | games, pairs, leave | `games_per_batch` / `pairs_per_batch` / `num_iterations` | `autoplay <num_games>`; leave: game cap per task |
@@ -544,12 +562,17 @@ Every label is in Title Case, and the player-config form uses the same names, wi
 | 2 | Leaves | `klv_id` | `k1`/`k2` (`leaves`) | leave jobs |
 | 3 | Sorted By | `sort_strategy` | `s1`/`s2` | n/a |
 | 4 | Move Recorder | `recorder_type` | `r1`/`r2` | every job but an opening-rack static analysis |
+| 4a | PlayChooser ("yes (CSW24 opening book if installed)", "yes" without a book, or "no"), a key row listed only when a player has it. Rows 5–9 then read "chosen per move" for that player | `play_chooser` | `pc1`/`pc2`, on `mb1`/`mb2` | opening-rack jobs; leave jobs (they refuse a player with it) |
 | 5 | Moves Generated | `num_plays` | `np1`/`np2` (`numplays`) | leave jobs; games and pairs jobs that record no positions and have no simmer (a static player's list only holds the best move it plays) |
 | 6 | Plies (0 = static) | `num_plies` | `pl1`/`pl2` (`plies`) | n/a |
 | 7 | Uses Inference ("no" for a static player) | `use_inference` | `si1`/`si2` (`sinfer`) | static players, opening-rack jobs (Fix 2) |
+| 7a | Steers Inference, a key row listed only when a player does | `inference_steer` | `isteer`, `isteer*` | the same as 4a |
 | 8 | Uses Preendgame ("yes (bag ≤ 2)" or "no"; no without the endgame) | `peg_max_bag` | `pegbag1`/`pegbag2` | opening-rack jobs; leave jobs |
 | 9 | Uses Endgame ("yes (6 plies)" or "no") | `endgame_plies` | `eplies1`/`eplies2` | opening-rack jobs; leave jobs (they refuse a player that solves) |
-| 9a | Opening Book ("CSW24 (book-CSW24-20261206)" or "none"), a key row listed only when a player has one | `opening_book` | `book1`/`book2` on `obook` | opening-rack jobs; leave jobs (they refuse a player with one) |
+| 9a | Opening Book ("CSW24 (book-CSW24-20261206)", "CSW24 if installed" for a PlayChooser player's, or "none"), a key row listed only when a player has a pinned one | `opening_book` | `book1`/`book2` on `obook` | opening-rack jobs; leave jobs (they refuse a player with one) |
+| 9b | PAT Weights, a key row listed only when a player has one, as the next two are | `pat_id` | `pat1`/`pat2` | the same as 4a |
+| 9c | Inference Temperatures | `inftemp_id` | `inftemps1`/`inftemps2` | the same as 4a |
+| 9d | Preendgame Adjustments | `pegadjust_id` | `pegadjust1`/`pegadjust2` | the same as 4a |
 | 10 | Win % Model | `winpct_id` | `winpct` | static players |
 | 11 | Maximum Total Iterations | `max_iterations` | `i1`/`i2` (`iterations`) | static players |
 | 12 | Movegens per Move ("—" for no budget) | `movegens_per_move` | `mb1`/`mb2` (`movebudget`) | jobs where no player simulates or solves: a static player generates once a move |
@@ -655,6 +678,11 @@ type:
 | `rlamc1`, `rlamc2`, `rlamc`, `rlamc*` | Player 23c |
 | `apstaticbag` | Job 14a |
 | `book1`, `book2`, `book` | Player 9a |
+| `pc1`, `pc2` | Player 4a |
+| `isteer`, `isteer*` | Player 7a |
+| `pat1`, `pat2`, `pat` | Player 9b |
+| `inftemps1`, `inftemps2`, `inftemps` | Player 9c |
+| `pegadjust1`, `pegadjust2`, `pegadjust` | Player 9d |
 | `mmargin` | Player 23 |
 | `pegtopk1`, `pegtopk2` | Player 24 |
 | `pegstride1`, `pegstride2` | Player 25 |

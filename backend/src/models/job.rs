@@ -180,7 +180,9 @@ pub struct PlayerConfig {
     /// Every setting a request states is stated here, filled from
     /// [`crate::magpie_defaults`] at creation. The `Option`s are simulation
     /// settings: `None` for a static player (`num_plies` 0), which never reads
-    /// them, and `Some` for every simmer -- a CHECK holds the two apart.
+    /// them, and `Some` for every simmer -- a CHECK holds the two apart. A
+    /// PlayChooser player (`play_chooser`) has 0 plies too, and of these only
+    /// the win% model, the utility weights and the inference margin.
     pub max_iterations: Option<i32>,
     /// Plies to simulate (0 for a static player), and how many to report back.
     pub num_plies: i32,
@@ -239,6 +241,17 @@ pub struct PlayerConfig {
     /// The opening book the player opens each game with (MAGPIE 0.2.0; see
     /// [`crate::opening_book`]), pinned at creation; `None` for none.
     pub opening_book: Option<sqlx::types::Json<crate::opening_book::OpeningBookPin>>,
+    /// `Some` for a player whose every move MAGPIE's PlayChooser picks (MAGPIE
+    /// 0.3.0; see [`crate::play_chooser`]).
+    pub play_chooser: Option<sqlx::types::Json<crate::play_chooser::PlayChooser>>,
+    /// Whether a simmer's inferences are steered; `None`, for a player that
+    /// does not simulate or was made without it, is off.
+    pub inference_steer: Option<sqlx::types::Json<crate::play_chooser::InferenceSteer>>,
+    /// The data tables ([`crate::play_chooser::TABLES`]) a simmer or
+    /// PlayChooser player reads, pinned like its lexicon; `None` for none.
+    pub pat_id: Option<Uuid>,
+    pub inftemp_id: Option<Uuid>,
+    pub pegadjust_id: Option<Uuid>,
     /// `None` once the admin who created it has been deleted.
     pub created_by: Option<Uuid>,
     pub created_at: DateTime<Utc>,
@@ -442,17 +455,24 @@ pub struct NamedPlayerConfig {
     pub kwg_name: String,
     pub klv_name: String,
     pub winpct_name: Option<String>,
+    pub pat_name: Option<String>,
+    pub inftemp_name: Option<String>,
+    pub pegadjust_name: Option<String>,
 }
 
 impl NamedPlayerConfig {
     /// The join every caller needs; `{}` is a predicate on `pc`.
     pub const SELECT: &'static str = "
         SELECT pc.*, kwg.name AS kwg_name, klv.name AS klv_name,
-               wp.name AS winpct_name
+               wp.name AS winpct_name, pat.name AS pat_name,
+               inftemp.name AS inftemp_name, pegadjust.name AS pegadjust_name
         FROM player_configs pc
         JOIN input_data kwg ON kwg.id = pc.kwg_id
         JOIN input_data klv ON klv.id = pc.klv_id
-        LEFT JOIN input_data wp ON wp.id = pc.winpct_id";
+        LEFT JOIN input_data wp ON wp.id = pc.winpct_id
+        LEFT JOIN input_data pat ON pat.id = pc.pat_id
+        LEFT JOIN input_data inftemp ON inftemp.id = pc.inftemp_id
+        LEFT JOIN input_data pegadjust ON pegadjust.id = pc.pegadjust_id";
 }
 
 #[cfg(test)]

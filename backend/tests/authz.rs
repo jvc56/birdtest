@@ -311,6 +311,8 @@ const ROUTES: &[(&str, &str, Access, &str)] = &[
     ("GET", "/api/jobs/:id/board", Public, ""),
     ("GET", "/api/jobs/:id/positions", Public, ""),
     ("GET", "/api/jobs/:id/positions/random", Public, ""),
+    ("GET", "/api/jobs/:id/games/random", Public, ""),
+    ("GET", "/api/jobs/:id/games/:task_id/:game_index", Public, ""),
     ("GET", "/api/player-configs", Public, ""),
     ("GET", "/api/player-configs/:id", Public, ""),
 ];

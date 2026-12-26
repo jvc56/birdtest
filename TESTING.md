@@ -68,18 +68,18 @@ at tier 5 names a symptom.
 
 | Tier | Tests | Where |
 |---|---|---|
-| 1 Unit | 256 | `#[cfg(test)]` in `jobs::plausibility` (30), `inputdata` (30), `jobs::racks` (17), `stats::bradley_terry` (30), `stats::match_test` (10), `stats::outcomes` (7), `error` (9), `config` (8), `extract` (7), `routes::admin` (16), `jobs::handler` (6), `backups` (5), `auth::api_key` (6), `auth::session` (4), `clientip` (5), `version` (4), `auth::csrf` (3), `compat` (3), `derived` (3), `jobs::opening_rack` (7), `magpie` (3), `models::job` (3), `routes::public` (3), `sse` (5), `email` (8), `jobs::dispatch` (2), `ratelimit` (2), `routes::auth` (2), `jobs::game` (2), `board`, `exports`, `jobs`, `jobs::leave_gen`, `routes` (1 each); `jobs::game_pair` (3), `artifacts` (2), `rollout_search` (4), `opening_book` (2) |
-| 1F Frontend unit | 229 | Vitest, `frontend/src/lib/`: `format.test.ts` (44), `jobProgress.test.ts` (6), `status.test.ts` (2), `jobSettings.test.ts` (15), `rolloutSearch.test.ts` (3), `matchScore.test.ts` (4), `matchTest.test.ts` (8), `moveList.test.ts` (5), `consensus.test.ts` (8), `cgp.test.ts` (16), `api.test.ts` (18), `auth.test.ts` (17), `accountRules.test.ts` (9), `ratingPool.test.ts` (7), `sse.test.ts` (12), `importWatch.test.ts` (10), `poller.test.ts` (7), `contributeDocs.test.ts` (4), `nginxConfig.test.ts` (3), and `charts/`: `ratingDotPlot.test.ts` (19), `labels.test.ts` (2), `residuals.test.ts` (5), `pentanomial.test.ts` (5) |
-| 2 Integration | 186 | `backend/tests/`: `leave_gen.rs` (34), `ratings.rs` (33), `scheduler.rs` (19), `jobs.rs` (20), `stats.rs` (19), `input_data.rs` (14), `derived.rs` (9), `leave_generation.rs` (8), `exports.rs` (16), `submissions.rs` (6), `artifacts.rs` (5), `audit.rs` (3) |
-| 3 API | 253 | `backend/tests/`: `worker_api.rs` (52), `admin_api.rs` (59), `auth_routes.rs` (28), `worker_routes.rs` (24), `boundaries.rs` (18), `public_api.rs` (24), `admin_routes.rs` (16), `authz.rs` (7), `account.rs` (10), `auth_api.rs` (5), `finish.rs` (9), `fake_worker.rs` (1) |
-| 4 Contract | 17 | `routes::worker::contract_fixtures`, over 18 fixtures; MAGPIE checks its half in `test/contribute_test.c` |
-| 5 End-to-end | 23 | Playwright journeys `E-1`..`E-18` (`E-11` in three tests, `E-10`, `E-12` and `E-18` in two each) in `e2e/tests/*.spec.ts`, plus the `admin.setup.ts` sign-in they share; run by `e2e/run.sh` |
-| 6 MAGPIE smoke | 18 cases + 14 | `scripts/e2e_magpie.py`'s cases `M-1`..`M-7`, `M-9`..`M-19` against a real `magpie contribute` (natively via `scripts/e2e_magpie_native.sh`, or the nightly compose job); and 14 opt-in `#[ignore]` Rust tests that run the server's own MAGPIE (`MAGPIE_BIN`): `magpie_smoke.rs` (4), `magpie_leave.rs` (7), `magpie_routes.rs` (3) |
+| 1 Unit | 281 | `#[cfg(test)]` in `jobs::plausibility` (33), `stats::bradley_terry` (31), `inputdata` (30), `routes::admin` (18), `jobs::racks` (17), `error` (9), `stats::match_test` (9), `config` (8), `email` (8), `jobs::handler` (8), `extract` (7), `stats::outcomes` (7), `archive` (6), `auth::api_key` (6), `jobs::opening_rack` (6), `backups` (5), `clientip` (5), `magpie` (5), `sse` (5), `auth::session` (4), `play_chooser` (4), `rollout_search` (4), `routes::public` (4), `version` (4), `auth::csrf` (3), `compat` (3), `jobs::game_pair` (3), `models::job` (3), `ratings` (3), `watchdog` (3), `artifacts` (2), `derived` (2), `jobs::dispatch` (2), `jobs::game` (2), `opening_book` (2), `ratelimit` (2), `routes::auth` (2), `board` (1), `exports` (1), `jobs` (1), `jobs::leave_gen` (1), `routes` (1), `routes::worker` (1) |
+| 1F Frontend unit | 304 | Vitest, `frontend/src/lib/`: `format.test.ts` (51), `jobSettings.test.ts` (22), `cgp.test.ts` (21), `api.test.ts` (18), `auth.test.ts` (17), `sse.test.ts` (12), `consensus.test.ts` (12), `jobProgress.test.ts` (11), `playChooser.test.ts` (12), `importWatch.test.ts` (10), `matchTest.test.ts` (9), `accountRules.test.ts` (9), `ratingPool.test.ts` (8), `poller.test.ts` (7), `savedGame.test.ts` (7), `nginxConfig.test.ts` (6), `moveList.test.ts` (6), `roundRobin.test.ts` (5), `movegens.test.ts` (5), `matchScore.test.ts` (4), `contributeDocs.test.ts` (4), `status.test.ts` (3), `rolloutSearch.test.ts` (3), `allocation.test.ts` (3), `components/PlayerSettingsTable.test.ts` (5), and `charts/`: `ratingDotPlot.test.ts` (22), `residuals.test.ts` (5), `pentanomial.test.ts` (5), `labels.test.ts` (2) |
+| 2 Integration | 204 | `backend/tests/`: `leave_gen.rs` (34), `ratings.rs` (34), `scheduler.rs` (20), `jobs.rs` (22), `stats.rs` (21), `input_data.rs` (15), `derived.rs` (9), `leave_generation.rs` (8), `exports.rs` (16), `submissions.rs` (6), `archive.rs` (10), `artifacts.rs` (6), `audit.rs` (3) |
+| 3 API | 286 | `backend/tests/`: `worker_api.rs` (55), `admin_api.rs` (60), `auth_routes.rs` (28), `worker_routes.rs` (33), `boundaries.rs` (18), `public_api.rs` (29), `admin_routes.rs` (20), `authz.rs` (7), `account.rs` (10), `auth_api.rs` (5), `finish.rs` (9), `fake_worker.rs` (1), `play_chooser.rs` (11) |
+| 4 Contract | 23 | `routes::worker::contract_fixtures`, over 22 fixtures; MAGPIE checks its half in `test/contribute_test.c` |
+| 5 End-to-end | 26 | Playwright journeys `E-1`..`E-19` (`E-12` in four tests, `E-11` in three, `E-10` and `E-18` in two each) in `e2e/tests/*.spec.ts`, plus the `admin.setup.ts` sign-in they share; run by `e2e/run.sh` |
+| 6 MAGPIE smoke | 20 cases + 14 | `scripts/e2e_magpie.py`'s cases `M-1`..`M-7`, `M-9`..`M-21` against a real `magpie contribute` (natively via `scripts/e2e_magpie_native.sh`, or the nightly compose job); and 14 opt-in `#[ignore]` Rust tests that run the server's own MAGPIE (`MAGPIE_BIN`): `magpie_smoke.rs` (4), `magpie_leave.rs` (7), `magpie_routes.rs` (3) |
 
 The tier-2/3 split is by the ids a file proves; many tier-2 files also drive
 the router to reach a state, and several tier-3 files read the database
 directly to assert one. With the tier-6 tests selected, `cargo nextest run
---run-ignored all` runs 717 backend tests (the per-tier counts above are
+--run-ignored all` runs 808 backend tests (the per-tier counts above are
 from `cargo nextest list --run-ignored all` and `vitest`, after the thirty-third
 audit's fourth pass).
 
@@ -157,7 +157,7 @@ incidentally by higher tiers.
 | `lib/allocation.ts` | 1F | Covered (`F-ALLOC-*`) |
 | `lib/movegens.ts` | 1F | Covered (`F-MOVEGENS-*`) |
 | Chart maths | 1F | Covered (`F-CHART-*`). The arithmetic moved out of the components into `lib/charts/*.ts` so it could be tested; the `.svelte` files that draw it are exercised only by tier 5 |
-| Every page under `routes/` | 5 | Partial — the eighteen journeys (E-10 visits `/users`). `/admin/backups`, `/admin/derived-data`, `/admin/fleet` and `/admin/users` are in none of them (`/admin/allocation` is E-4's); their endpoints are tier 3 |
+| Every page under `routes/` | 5 | Partial — the nineteen journeys (E-10 visits `/users`). `/admin/backups`, `/admin/derived-data`, `/admin/fleet` and `/admin/users` are in none of them (`/admin/allocation` is E-4's); their endpoints are tier 3 |
 
 ### Scripts and cross-repo
 
@@ -523,6 +523,22 @@ creation reads them from a body.
   written. *(Covered:
   `rollout_search::tests::a_search_is_enabled_and_its_settings_side_by_side`.)*
 
+### `U-PC-*` — PlayChooser, steering and the data tables (`play_chooser.rs`)
+
+- `U-PC-1` A PlayChooser player's book is the one published for its lexicon
+  unless the request says none; a lexicon without one gets null, and the key
+  is always stated. *(Covered:
+  `play_chooser::tests::a_play_chooser_names_its_lexicons_book_or_none`.)*
+- `U-PC-2` Steering is off, or on with every setting, at MAGPIE's defaults and
+  inside its bounds. *(Covered:
+  `play_chooser::tests::steering_states_every_setting_or_is_off`.)*
+- `U-PC-3` At MAGPIE's defaults steering takes up to 660,000 move generations,
+  so a player's budget must be four times that. *(Covered:
+  `play_chooser::tests::steering_needs_a_budget_four_times_its_cost`.)*
+- `U-PC-4` PlayChooser, steering that is on and each table need MAGPIE 0.3.0;
+  steering turned off does not. *(Covered:
+  `play_chooser::tests::the_newer_build_is_needed_for_each_of_the_three`.)*
+
 ### `U-BOOK-*` — opening books (`opening_book.rs`)
 
 - `U-BOOK-1` Every published book is found by its lexicon, and only one per
@@ -613,6 +629,17 @@ The two that were missing:
   `plausibility::tests::a_pre_endgame_is_ranked_no_deeper_than_its_schedule_reaches`.)*
   (Thirty-third audit, pass 2: one 25-ply bound for both solvers refused every
   captured position of an exhaustive player, and the job wedged.)
+- `U-PLAUS-10` A PlayChooser player has 0 plies and no solver settings, and
+  chooses a simulation, an inference or a solve itself, turn by turn: any
+  analysis is accepted of it, and only as the mover -- the other seat is held
+  to its own settings. *(Covered:
+  `plausibility::tests::a_play_chooser_can_run_any_analysis`.)*
+- `U-PLAUS-11` An inference's leaves are listed likeliest first. Without
+  shares that is by draws; one that weighed racks by temperature states each
+  leave's `share`, on every leave or none, from 0 to 1, in order and no more
+  than 1 in all -- and what rounding each to six decimals adds, as MAGPIE
+  writes them -- and its draws may come in any order. *(Covered:
+  `plausibility::tests::inferred_leaves_are_in_order_of_share_or_else_of_draws`.)*
 
 ### `U-STATS-*` — pinned numbers (`stats/match_test.rs`, `stats/outcomes.rs`, `stats/bradley_terry.rs`)
 
@@ -723,6 +750,11 @@ to answer with a field the server had never accepted.
   last, is `F-CGP-4`.)* (Thirty-third audit, pass 1: the fake simulated every
   position whatever its player, so a static job's page showed simulation
   columns no real job of it could.)
+- `U-FAKE-1b` A captured `games` submission of a PlayChooser player and a
+  steering simmer (`assignment-games-play-chooser.json`) passes the same: every
+  position simulated, both players inferring, and every inferred leave with its
+  share. *(Covered:
+  `plausibility::fixture_tests::the_fake_workers_play_chooser_submission_passes_validation`.)*
 - `U-FAKE-2` A captured `game_pairs` submission does the same, **including** the
   pentanomial cross-checks. *(Covered:
   `plausibility::tests::the_fake_workers_game_pairs_submission_passes_the_pentanomial_cross_checks`.)*
@@ -960,7 +992,7 @@ Each entry's tests are the `describe` block named for its id.
   Position Recorder as yes, no or "yes (first divergences)"; an
   opening-rack job's minimum and maximum analyses per rack and its consensus
   share, "—" at a maximum of 1; a leave job's generations and each one's
-  target; then sim cutoff, a games or pairs job's Static Opening, "no" or
+  target; then sim cutoff, "not used" where no player simulates by itself, a games or pairs job's Static Opening, "no" or
   "until bag ≤ 10", its Threading, "Intra-game parallelism (all threads on one game)"
   or "Per-game parallelism (one game per thread)", the test's minimum, batch
   sizes, the oldest MAGPIE); a job without a test shows none of the test's settings but its
@@ -1200,6 +1232,38 @@ Each entry's tests are the `describe` block named for its id.
   interval `1 − upper` to `1 − lower`), and player 1's while neither leads,
   at no games or exactly 50%. *(Covered: `matchTest.test.ts`.)*
 
+### `F-PC-*` — `lib/playChooser.ts`
+
+- `F-PC-1` The oldest MAGPIE a job needs for its players is 0.3.0 with
+  PlayChooser, steering or a data table among them, 0.2.0 with a rollout
+  setting, and none otherwise; and a floor is compared with it. *(Covered:
+  `playChooser.test.ts`.)*
+- `F-PC-2` A PlayChooser player is called that, not static for having no
+  plies, and the job form says why it plays only games and pairs. *(Covered:
+  `playChooser.test.ts`.)*
+- `F-PC-3` The tables that go with a player's files are the PAT weights and
+  pre-endgame adjustments of its lexicon and the temperatures of its leaves,
+  the newest import of each, or none. *(Covered: `playChooser.test.ts`.)*
+- `F-PC-5` The job form's floor is raised for the players chosen, goes back
+  when they are not, and stays where the admin put it. *(Covered:
+  `playChooser.test.ts`.)*
+- `F-PC-4` The budget the form asks for steering is the server's. *(Covered:
+  `playChooser.test.ts`.)*
+- `F-PC-6` A static opening that covers the first turn conflicts with a
+  PlayChooser player's opening book and no other, and the sim cutoff is read
+  only by a player that simulates by itself. *(Covered: `playChooser.test.ts`.)*
+
+### `F-GAME-*` — `lib/savedGame.ts`
+
+- `F-GAME-1` The step buttons go to the start, a turn back, a turn on and the
+  end of a saved game and stop at either end; stay in the game shown, beside
+  the pair's other one at that turn when it has one; and say which turn of how
+  many is shown -- without the total until the game has been fetched.
+  *(Covered: `savedGame.test.ts`.)*
+- `F-GAME-2` The left and right arrow keys step back and on, but not with a
+  modifier, once something else has handled the key, in a field where they
+  move a cursor, or in a table they scroll sideways. *(Covered: `savedGame.test.ts`.)*
+
 ### `F-MOVES-*` — `lib/moveList.ts`
 
 - `F-MOVES-1` A move list shows as many plies of statistics as its moves
@@ -1209,6 +1273,8 @@ Each entry's tests are the `describe` block named for its id.
 - `F-MOVES-2` An inference reads as a line -- how many leaves it found, from
   which previous move, and their mean equity -- and each leave's draws as a
   share of all it drew. *(Covered: `moveList.test.ts`.)*
+- `F-MOVES-3` The Share column shows the leaves' shares when the inference
+  states them. *(Covered: `moveList.test.ts`.)*
 
 ### `F-CGP-*` — `lib/cgp.ts`
 
@@ -2205,6 +2271,10 @@ job creation touches needs one caller here.
   move without a spread, a static one with a spread, an analysis MAGPIE does
   not write) is refused. *(Covered:
   `submissions::solved_positions_keep_their_analysis_spread_and_depth`.)*
+  A PlayChooser player's pre-endgame move may leave its spread out, where the
+  solve ranked it only on who wins: it is stored and shown as unknown.
+  *(Covered: `play_chooser::a_leaves_share_is_kept_and_exported` and
+  `plausibility`'s `a_play_chooser_can_run_any_analysis`.)*
 - `I-SUBMIT-8` An opening-rack result stores one record per requested rack, and
   a result naming a rack the task did not dispatch is rejected — as is one that
   leaves a requested rack out. *(Covered:
@@ -2737,6 +2807,26 @@ import can be watched) and a per-test MinIO bucket.
   `input_data::an_import_that_outlasts_its_time_limit_fails`.)* (Thirty-first
   audit: the client's timeouts are per read, and a trickling download kept its
   import `running` as long as it lasted.)
+- `I-INPUT-11` A data table a player reads is pinned as its lexicon is: the
+  files list counts the player as using it, and it is not deleted while one
+  does. *(Covered: `play_chooser::a_table_a_player_reads_is_not_deleted`.)*
+- `I-INPUT-12` The data tables of `data/strategy/` -- PAT weights (`.pat`),
+  inference temperatures (`*_inftemp.csv`) and pre-endgame adjustments
+  (`*_pegadjust.csv`) -- are imported under roles of their own, by the names
+  MAGPIE loads them by, their bytes kept in the object store and served to a
+  worker. One an import before migration `0008` left without its bytes is
+  known, and gets them. *(Covered:
+  `input_data::the_data_tables_are_imported_under_their_own_roles`.)*
+
+- `I-MIGRATE-1` **Migration `0008` on a database from before it.** Tables the
+  importer had filed as win% models get roles of their own, except one a player
+  names as its win% model; staged import rows do too; every simmer's steering
+  reads off and a static player's is unset; and the previous image's writes
+  still pass the new constraints. *(Covered:
+  `play_chooser::migration_0008_re_files_the_tables_and_keeps_every_player`.)*
+- `I-MIGRATE-2` The schema keeps the three kinds of player apart, whatever
+  wrote the row. *(Covered:
+  `play_chooser::the_schema_holds_the_three_kinds_of_player_apart`.)*
 
 ### `I-AUDIT-*` — audit log (`audit.rs`)
 
@@ -3297,6 +3387,16 @@ below.
   no row has, a row whose bytes the server does not hold, and anything that is
   not a digest (an object key, a path) are 404. *(Covered:
   `worker_routes::a_pinned_input_file_is_served_by_its_digest`.)*
+- `A-WORKER-32` A task carries each player's PlayChooser, steering and tables
+  by name, and pins each table's bytes once with a place to fetch them; the
+  book is not pinned. The request has the keys of
+  `assignment-games-play-chooser.json`, player by player, and a job without any
+  of it sends none of the five keys. *(Covered:
+  `play_chooser::a_task_carries_the_players_settings_and_pins_their_tables`.)*
+- `A-WORKER-33` An inferred leave's share is kept with its position, read back
+  and exported. Shares out of order, on some leaves only, or past 1 in all are
+  a `400`; a PlayChooser player's simulated, solved and static turns are all
+  accepted. *(Covered: `play_chooser::a_leaves_share_is_kept_and_exported`.)*
 - `A-WORKER-14` Worker endpoints are rate limited per identity: the 6th request
   in a second is 429, and a different identity is unaffected. *(Covered:
   `worker_routes::worker_requests_are_limited_per_identity`.)*
@@ -3699,6 +3799,29 @@ below.
   the other, and its `expected_data.files` pins it: role `book`, path
   `books/CSW24.obk`, no tarball and no source. *(Covered:
   `admin_routes::a_player_opens_with_its_lexicons_opening_book`.)*
+- `A-ADMIN-36` **A PlayChooser player has a budget and no search settings.** It
+  is stored and shown with its `movegens_per_move`, its lexicon's opening book
+  and what PlayChooser reads; it is a `400` without a budget or a win% model,
+  and with any setting PlayChooser makes itself. *(Covered:
+  `play_chooser::a_play_chooser_player_has_a_budget_and_none_of_the_search_settings`.)*
+- `A-ADMIN-37` **What a simmer steers with.** Steering needs inference
+  temperatures and, where the player has a budget, four times what steering can
+  take; temperatures need inference; PAT weights need the win% model of the
+  lexicon's letter distribution. A static player has none of it, and a simmer
+  that says nothing has it all off. The win% model is one by MAGPIE's naming,
+  `winpct*`: another table that an old import filed as one is refused. *(Covered:
+  `play_chooser::a_simmer_steers_with_temperatures_and_a_budget_for_it`.)*
+- `A-ADMIN-38` **A job plays these players only as MAGPIE can**: on a floor of
+  0.3.0 or later, at its creation and when its floor changes; PlayChooser with
+  `igp`; one opening book, and PAT weights that suit both lexicons and the
+  job's letter distribution; and in games and pairs jobs alone. *(Covered:
+  `play_chooser::a_job_with_these_players_is_one_magpie_can_play`.)*
+- `A-ADMIN-39` **A static opening that covers a game's first turn is refused with
+  PlayChooser's opening book**, which it would leave unused. One the full bag
+  never reaches is not, nor one beside a book pinned for another kind of
+  player, which MAGPIE plays from first. *(Covered:
+  `play_chooser::a_static_opening_is_not_given_a_book_it_would_leave_unused`;
+  the form's message by `playChooser.test.ts`, `F-PC-6`.)*
 
 ### `A-RATE-*` — `routes/ratings.rs`
 
@@ -3864,6 +3987,16 @@ below.
   thousand analyses, by probes, ten distinct racks all of the job's. Another
   job type is a `400`, an unknown job a `404`. *(Covered:
   `public_api::rack_samples_are_distinct_analysed_racks`.)*
+- `A-PUBLIC-4i` A saved game (`/api/jobs/:id/games/:task_id/:game_index`) is
+  every position kept of it, in turn order, with up to fifteen ranked moves a
+  turn and the move played whatever its rank. A game nothing was saved of, a
+  task of another job and an unknown job are a `404`; a job that plays no games
+  a `400`. *(Covered: `play_chooser::a_saved_game_is_all_its_turns_in_order`.)*
+- `A-PUBLIC-4j` Of a pair both games come back, the lower index first, each with
+  its own turns, whichever was asked for. A random game (`/games/random`) is one
+  of those saved, each reachable, and `null` for a job that has saved none.
+  *(Covered:
+  `play_chooser::a_pairs_saved_games_come_together_and_a_random_game_is_any_of_them`.)*
 - `A-PUBLIC-4g` A simulated position's moves carry their win percentage and their
   first two plies' statistics however many more the job recorded (four
   stored, two returned), and the position what its player inferred of the
@@ -4077,7 +4210,7 @@ request. Server→client fixtures are compared by **field structure, not bytes**
 so fields stay free to move before the first release while a renamed or dropped
 field still fails.
 
-Nineteen fixtures exist, and the set is complete: every message has one. The
+Twenty-two fixtures exist, and the set is complete: every message has one. The
 first nine — an assignment of each original request shape (games, opening
 racks, leave generation), a claim, a decline, and each of the four shutdown
 reasons — were written by hand, and so were `result-games-inference.json`
@@ -4158,6 +4291,18 @@ copy.
   book); a book's `expected_data` file is role `book`, path `books/<name>.obk`,
   `tarball_date` null and `sources` empty. *(Covered:
   `contract_fixtures::every_player_states_its_opening_book`.)*
+- `C-16` `assignment-games-play-chooser.json`: the PlayChooser player states its
+  book -- which no pinned file is -- a budget and what PlayChooser reads, and
+  none of what it decides; the simmer states its steering; every table a player
+  names is a pinned file of that role; and the floor is 0.3.0. No other
+  fixture's player has any of the five keys. *(Covered:
+  `contract_fixtures::a_play_chooser_assignment_states_its_budget_book_and_tables`.)*
+- `C-17` `result-games-play-chooser.json`, captured from the same two kinds of
+  player: PlayChooser's simulations, solves and inferences, whose leaves state
+  their shares, are ones that assignment's players could have sent. *(Covered:
+  `contract_fixtures::the_play_chooser_results_are_accepted_as_submissions`;
+  MAGPIE's `test_the_play_chooser_fixture_is_accepted` reads the assignment and
+  `test_results_carry_every_key_the_server_reads` the result.)*
 - `C-10` `decline-missing-data.json`, a decline naming a file not found and one
   found with other bytes, parses as the body the server takes, with `actual`
   left out reading as its `null`; MAGPIE builds the same body key for key.
@@ -4374,9 +4519,16 @@ admin in once and the admin journeys reuse its storage state.
   Win % and P1-S, P1-BP, P2-S and P2-BP (both players simulate; the fake
   workers shape each position by its mover's config, as MAGPIE does); a rack search
   for that rack typed backwards in lower case shows a position holding it
-  (with **Next** and **Previous** when there are more); a rack nothing has is
-  said to be. `E-12b`: at phone width the board fits the screen, nothing
-  scrolls sideways, and the rack tiles stay square. *(Covered: `e12-saved-positions.spec.ts`, two tests; the
+  (with **Next match** and **Previous match** when there are more); a rack
+  nothing has is said to be. `E-12c`: **Random game** opens one at turn 1 of
+  its 18 to 26, and the four buttons under the search and the arrow keys step
+  through it on that one request, each end's buttons disabled there without
+  losing the keyboard's focus; from a
+  random position the first step fetches its game; an arrow in the rack box
+  moves the cursor. `E-12b`: at phone width the board fits the screen, nothing
+  scrolls sideways, and the rack tiles stay square. `E-12d`: a rack that only the
+  second game of a pair holds is shown on that game's board. *(Covered:
+  `e12-saved-positions.spec.ts`, four tests; the
   fake workers play synthetic games whose positions are real boards.)*
 - `E-13` An opening-rack job's page offers ten racks it has analysed under the
   search, and clicking one looks it up: a static player's, so its moves show
@@ -4420,6 +4572,11 @@ admin in once and the admin journeys reuse its storage state.
   its settings read Racks Per Task 7. *(Covered:
   `e18-opening-rack-consensus.spec.ts`; the reopening and completing it drives
   are tier 3's, `I-OR-EDIT-1`, `-2`.)*
+- `E-19` A PlayChooser player from the form to its games: the form drops a
+  simmer's search settings and asks for a budget; a job with the player and a
+  static one is raised to MAGPIE 0.3.0, and back without the player; and stepping through one of its games
+  shows a Win % on the PlayChooser player's turns and none on the other's.
+  *(Covered: `e19-play-chooser.spec.ts`.)*
 
 ### Reading confirmation codes
 
@@ -4427,10 +4584,10 @@ Two journeys need to read an emailed code, and they do it through
 `MAIL_BACKEND=file`.
 
 **First, shrink the problem.** Only `E-2` (register → confirm → log in) and
-`E-9` (password reset) need a code at all. The other sixteen need none: those
+`E-9` (password reset) need a code at all. The other seventeen need none: those
 that sign in use a *confirmed admin*, which `e2e/run.sh` seeds through
 `scripts/seed.py` before Playwright starts — so those journeys start at login. That turns "how does the browser
-read mail" into a question about two tests rather than eighteen.
+read mail" into a question about two tests rather than nineteen.
 
 **`MAIL_BACKEND=file`** writes one message per file into `MAIL_OUTBOX_DIR`,
 named by timestamp and sanitised recipient
@@ -4571,6 +4728,12 @@ surfacing the mismatch as a red build rather than as a dead job in production.
   fetched files have the pinned digests, its own files are untouched, and a
   second run fetches nothing. Skipped below MAGPIE 0.2.0. *(Covered:
   `case_fetched_inputs`.)*
+- `M-21` A PlayChooser player and a simmer that steers its inferences, run by a
+  worker with none of the data tables their job pins and no opening book. It
+  fetches the three tables, says the book is missing and simulates the first
+  move; positions are stored as simulated and solved, at most 5 moves and 2
+  plies each, and every inference's leaves state a share, highest first.
+  Skipped below MAGPIE 0.3.0. *(Covered: `case_play_chooser`.)*
 - `M-6` A worker below the job's version floor never runs the job. The real
   server filters below-floor jobs out before dispatch, so a real worker is told
   `magpie_too_old` and claims nothing; MAGPIE's own `magpie_version` decline
@@ -4739,7 +4902,12 @@ CloudWatch metrics when `AWS_S3_ENDPOINT` points at a stand-in object store
   row's key with other contents stops the run with that batch not loaded and
   another job untouched; the same run, after §2.0, finishes what the stopped one
   began; a job loaded in several batches comes back row for row, and again
-  changes nothing; the sequences end past the restored ids. *(Covered:
+  changes nothing; the sequences end past the restored ids; a copy from before
+  a migration has the files production ran, and no others, run on it first, and
+  its rows come back as they made production's; an archive undone from a copy
+  with all the archive counted, one holding a claim that lapsed since included,
+  and not from one of the job unfinished, in part or with other consensus
+  settings, and §2.0's `clear-job.sql` refuses an archived job. *(Covered:
   `scripts/restore-job-check.sh`.)* (Thirty-first audit: §2.2 was a pasted loop
   that loaded each table in one statement, whose foreign-key queue -- 12 bytes
   a row, measured -- would exhaust a `db.t4g.micro` on a large job, and whose

@@ -55,7 +55,7 @@ pub trait JobHandler {
 ///
 /// Every setting that can change a result is stated. The `Option`s left are
 /// the simulation settings, null for a static player (`num_plies` 0), which
-/// never reads them; MAGPIE refuses a simmer, or any player, that leaves out
+/// never reads them (a PlayChooser player states the few it reads); MAGPIE refuses a simmer, or any player, that leaves out
 /// one it needs rather than supplying its own build's default.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlayerSpec {
@@ -134,11 +134,35 @@ pub struct PlayerSpec {
     /// refuses a book player for the other job types, and MAGPIE refuses a
     /// book in their requests.
     pub opening_book: Option<String>,
+    /// MAGPIE 0.3.0's settings (see [`crate::play_chooser`]), each left out of
+    /// the request when the player does not have it, so that a job without
+    /// any sends exactly what it sent before they existed. Games and game-pairs
+    /// requests only: MAGPIE refuses them in the others, and so does job
+    /// creation.
+    ///
+    /// A player whose every move PlayChooser picks. Its book is not pinned: a
+    /// worker without it simulates the first move instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub play_chooser: Option<crate::play_chooser::PlayChooser>,
+    /// Stated only when on: MAGPIE reads a missing one as off, and every
+    /// simmer has it off unless its config says otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inference_steer: Option<crate::play_chooser::InferenceSteer>,
+    /// The data tables the player reads, by name, each pinned in
+    /// `expected_data` (roles `pat`, `inftemp` and `pegadjust`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pat: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inference_temperatures: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peg_adjust: Option<String>,
 }
 
 impl From<NamedPlayerConfig> for PlayerSpec {
     fn from(named: NamedPlayerConfig) -> Self {
-        let NamedPlayerConfig { config: c, kwg_name, klv_name, winpct_name } = named;
+        let NamedPlayerConfig {
+            config: c, kwg_name, klv_name, winpct_name, pat_name, inftemp_name, pegadjust_name,
+        } = named;
         let (lexicon, leaves) = (kwg_name, klv_name);
         Self {
             name: c.name,
@@ -181,6 +205,11 @@ impl From<NamedPlayerConfig> for PlayerSpec {
             lamc: c.lamc.map(|json| json.0),
             rlamc: c.rlamc.map(|json| json.0),
             opening_book: c.opening_book.map(|json| json.0.name),
+            play_chooser: c.play_chooser.map(|json| json.0),
+            inference_steer: c.inference_steer.map(|json| json.0).filter(|steer| steer.enabled),
+            pat: pat_name,
+            inference_temperatures: inftemp_name,
+            peg_adjust: pegadjust_name,
         }
     }
 }
@@ -449,12 +478,17 @@ pub struct InferredLeave {
     pub leave: String,
     pub draws: i64,
     pub equity: f64,
+    /// Its part of the total likelihood, 0 to 1: sent when the inference
+    /// weighed racks by temperature (MAGPIE 0.3.0), which is then what orders
+    /// the leaves. On every leave of an inference or on none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub share: Option<f64>,
 }
 
 /// What a simming player inferred the opponent kept from their previous move,
 /// before it simmed the position: how many distinct leaves, how many draws in
-/// all, their mean equity, and the most drawn of them (at most ten), most
-/// drawn first.
+/// all, their mean equity, and the likeliest of them (at most ten): the most
+/// drawn first, or by `share` when the leaves have one.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct InferenceSummary {
     pub num_leaves: i64,
@@ -722,6 +756,9 @@ mod tests {
                 kwg_name: "NWL23".into(),
                 klv_name: "CSW21".into(),
                 winpct_name: None,
+                pat_name: None,
+                inftemp_name: None,
+                pegadjust_name: None,
             });
             assert!(!spec.use_wit);
             let sent = serde_json::to_value(&spec).unwrap();
@@ -759,6 +796,9 @@ mod tests {
                 kwg_name: "NWL23".into(),
                 klv_name: "CSW21".into(),
                 winpct_name: None,
+                pat_name: None,
+                inftemp_name: None,
+                pegadjust_name: None,
             });
             assert!(!spec.use_rit);
             assert_eq!(spec.rit_name, None);

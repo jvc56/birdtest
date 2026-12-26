@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { drawShare, inferenceSummary, plyAt, plyColumns, plyHeaders } from './moveList';
+import { drawShare, inferenceSummary, plyAt, plyColumns, plyHeaders, shareText, showsShare } from './moveList';
 
 const ply = (p: number) => ({ ply: p, bingo_percentage: 10 + p, average_score: 30 + p });
 
@@ -34,5 +34,12 @@ describe('F-MOVES-2 inference', () => {
   it('shows each leave as a share of the draws', () => {
     expect(drawShare(120, 960)).toBe('12.5%');
     expect(drawShare(1, 0)).toBe('—');
+  });
+  it("shows a leave's likelihood instead when the inference weighed racks by temperature", () => {
+    const drawn = { leave: 'AET', draws: 80, equity: 15 };
+    expect(showsShare({ ...inference, leaves: [drawn] })).toBe(false);
+    expect(showsShare({ ...inference, leaves: [{ ...drawn, share: 0 }] })).toBe(true);
+    expect(showsShare(inference)).toBe(false);
+    expect([0.314, 0.0005, 0.0004, 0, undefined].map(shareText)).toEqual(['31.4%', '0.1%', '<0.1%', '0.0%', '—']);
   });
 });

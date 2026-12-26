@@ -8,7 +8,7 @@ should see, including what the site must refuse.
 
 [README.md](README.md) is how to run the site, [PLAN.md](PLAN.md) its design,
 and [TESTING.md](TESTING.md) the automated tests, whose end-to-end suite covers
-a handful of these journeys (`E-1`..`E-18`). This document is the whole
+a handful of these journeys (`E-1`..`E-19`). This document is the whole
 surface, by hand.
 
 ## How to use this document
@@ -418,8 +418,14 @@ Open "dev game pairs (first divergences saved)".
 - [ ] **Do** search the rack on the board, typed in lower case and another
   order. **Expect** "Position 1 with the rack …, newest first" and a pair
   whose first game (or, if only the second holds it, whose second) has that
-  rack -- a pair whose two games both hold it once, not twice; where there are more, **Next** and **Previous** step through
-  them.
+  rack -- a pair whose two games both hold it once, not twice; where there are more, **Next match** and
+  **Previous match** step through them.
+- [ ] **Do** **Random game**, then the four buttons under the search and the
+  left and right arrow keys. **Expect** the game's first turn, "Turn 1 of 24"
+  or however many it has, and each press a turn back or on, or to either end,
+  whose buttons grey out there. **Do** one from a random position. **Expect**
+  "Turn 7" to become "Turn 8 of 24". A job keeping only first divergences has
+  neither the button nor the steps.
 - [ ] **Do** search `QQQQQQQ`. **Expect** "No saved position has the rack
   QQQQQQQ."
 - [ ] **Expect** under the board each player's "Player N", score and (for
@@ -675,7 +681,7 @@ Do this last: it empties the database.
 ### A-3 Import data
 
 - [ ] **Do** open **Input data**. **Expect** the seeded files — lexica, leaves,
-  letter distributions, layouts and win% models — each with its version,
+  letter distributions, layouts, win% models and data tables — each with its version,
   digest, size and "Pinned by" count.
 - [ ] **Do** version `19990101`, **Fetch and diff**. **Expect** "Import failed:
   no data-19990101.tgz …".
@@ -719,9 +725,16 @@ Do this last: it empties the database.
   browser to insist on one.
 - [ ] **Do** set Stopping % to 100, then 0. **Expect** the browser to hold the
   form: "Stopping % must be above 0 and below 100."
-- [ ] **Do** **Show advanced options**. **Expect** **Wordmap (-w)** and **Rack
-  Info Table (-rit)** ticked, with a note that a table costs a contributor
-  about 1.9 GB, and no **Word Info Table (-wit)** box (the table is retired).
+- [ ] **Do** **Show advanced options**. **Expect** **Wordmap (-w)**
+  ticked, and no **Rack Info Table (-rit)** or **Word Info Table (-wit)** box
+  (both tables are retired).
+- [ ] **Do** `tester-chooser`: choose **PlayChooser**, the win% model
+  `winpct_english`, **Movegens per Move (-mb)** 200,000. **Expect** the
+  simulation, rollout and endgame settings gone from the form, the three
+  **Data Tables** of CSW24 already picked, and it saved and described
+  "PlayChooser, CSW24 opening book if installed · PAT weights, inference
+  temperatures, pre-endgame adjustments · 200,000 movegens a move".
+  **Do** leave the movegens empty. **Expect** the browser to insist on them.
 - [ ] **Do** pair the CSW24 lexicon with the `FRA20` leaves. **Expect** "leaves
   … are not compatible with lexicon …".
 - [ ] **Do** look at **Endgame and Preendgame**. **Expect** **Uses
@@ -1162,6 +1175,8 @@ curl -s "$SITE/api/jobs/$JOB/positions/random" \
   | jq '{game_index, turn_number, rack, position, previous_move, best: .moves[0].move}'
 curl -s "$SITE/api/jobs/$JOB/positions?rack=aeinrst&per_page=5" \
   | jq '.items[] | {game_index, turn_number, rack, best: .moves[0].move}'
+curl -s "$SITE/api/jobs/$JOB/games/random" \
+  | jq '{task_id, games: [.games[] | {game_index, turns: (.positions | length)}]}'
 curl -s "$SITE/api/jobs/$JOB/board" | jq '{start, first_row: .squares[0], letters: .letters[:3]}'
 ```
 

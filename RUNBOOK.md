@@ -825,6 +825,19 @@ setsid nohup sh -c 'pg_restore -d "$0" -j4 --no-owner --no-privileges \
 tail -f /tmp/pg_restore.log   # Ctrl-C leaves the restore running
 ```
 
+A copy from before a migration production has since run needs that migration
+run on it, which §2.2's script does from the repository's own files, each checked
+against the checksum production recorded. Fetch them (for a PITR copy too; a copy
+that lacks none ignores them):
+
+```bash
+apt-get update -qq && apt-get install -y -qq curl ca-certificates >/dev/null
+rm -rf /tmp/migrations && mkdir /tmp/migrations
+curl -fsSL https://github.com/jvc56/birdtest/archive/refs/heads/main.tar.gz \
+  | tar xz -C /tmp/migrations --strip-components=3 birdtest-main/backend/migrations
+ls /tmp/migrations   # 0001_initial.sql and on, to production's last
+```
+
 Do not start §2.2 until the log's last line is `pg_restore exit 0`: with `-j4`
 each table commits on its own, so a copy-back taken mid-restore finds some of
 the job's tables loaded and others empty, and reports success.
@@ -1684,10 +1697,11 @@ so the copy is named apart with `name_suffix`, and kept in state of its own.
 - `./scripts/dev-restore-check.sh` — runs `dev-restore.sh` against a stub
   compose and checks it scrubs unless `SCRUB=0` and refuses any other value;
   CI runs it.
-- `./scripts/restore-job-check.sh` — runs §2.2's `restore-job.sh` against three
+- `./scripts/restore-job-check.sh` — runs §2.2's `restore-job.sh` against
   databases of its own through its refusals, a stopped run and its resume, a
-  deleted job, and a re-run; `PG_EXEC="docker exec -i <container>"` points it
-  at any Postgres 16 container. Nightly CI runs it.
+  deleted job, a copy from before a migration, and a re-run;
+  `PG_EXEC="docker exec -i <container>"` points it at any Postgres 16
+  container. Nightly CI runs it.
 - `./scripts/reapply-check.sh` — runs §1's two blocks that re-apply the
   security actions a full restore undoes, as written here, against a
   restored and a damaged database of its own: their refusals (the wrong
@@ -2007,7 +2021,10 @@ tail -f /tmp/restore-job.log   # ends "restored and unarchived", or "stopped: �
 Skip §2.0 and §2.3–2.5: the job stays completed with its counters, which the
 archive never touched. The script refuses unless production has the job
 `archived` (not still freeing) and the scratch copy is from before freeing
-began. It loads the rows, then removes the archive's rows in one transaction,
+began, with the job completed in it and all that the archive's census counted. A
+copy from before a later migration serves, archiving's own included, once §2.1's
+migrations are fetched. The script loads what the archive freed (the analyses,
+standings and requests), then removes the archive's rows in one transaction,
 so a run stopped part way leaves the job served from the archive and is
 finished by running it again. The objects under `archives/<job>/` stay; remove
 them by hand if wanted. Without `UNARCHIVE=1` the script refuses an archived
@@ -2168,6 +2185,44 @@ deployment, which has nothing to go back to: those keep retrying until fixed.
 
    A waiter gives up after ten minutes, and the health check's grace is as
    long (migrations run inside it): run it again before concluding anything.
+
+### Rolling back past 0008
+
+Migration `0008_play_chooser.sql` (MAGPIE 0.3.0) added PlayChooser players,
+steered inferences and data tables. The previous image runs on that schema and
+can create every kind of player it knew, but it does not know the new settings:
+it would hand out a task of such a job without them, and a MAGPIE 0.3.0 worker
+would play that player with its steering and tables off, or a PlayChooser player
+as a static one, or refuse the task. Before step 2:
+
+1. Find the active jobs whose players use any of it:
+
+   ```sql
+   SELECT j.id, j.job_type, p.name AS player, j.allocation
+     FROM jobs j
+     JOIN (SELECT job_id, unnest(ARRAY[player1_config_id, player2_config_id]) AS config_id FROM job_game_config
+           UNION SELECT job_id, unnest(ARRAY[player1_config_id, player2_config_id]) FROM job_game_pair_config) c
+       ON c.job_id = j.id
+     JOIN player_configs p ON p.id = c.config_id
+    WHERE j.status = 'active'
+      AND (p.play_chooser IS NOT NULL OR p.inference_steer->>'enabled' = 'true'
+           OR p.pat_id IS NOT NULL OR p.inftemp_id IS NOT NULL OR p.pegadjust_id IS NOT NULL);
+   ```
+
+2. Set each to 0% on the admin allocation page, and wait until its page says no
+   task is in progress. The previous image also refuses a PlayChooser player's
+   results, so one still out when it starts is work lost.
+3. Leave them at 0% until the release is forward again.
+4. Neither start nor confirm a data import until then, and cancel one that is
+   waiting to be confirmed. The previous image files every `strategy/*.csv` as
+   a win% model, and importing again does not correct it. If one was staged or
+   confirmed, run 0008's two `UPDATE` statements, of `input_data` and of
+   `input_data_import_rows`, once the release is forward again.
+
+**Deploying it.** Import the current data tarball once afterwards, whether or
+not it has new files: an import before it skipped the `.pat` files, so until
+then no player can name one, and the other two tables have no bytes for a worker
+to fetch if they were imported before win% models were stored.
 
 Once any job is archived, do not roll back past the release that added
 archiving ("Archiving a job").
