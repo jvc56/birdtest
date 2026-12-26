@@ -15,6 +15,7 @@ other then fails a test rather than a contributor's run.
 |---|---|---|
 | `claim-request.json` | client → server | The required claim body: version, the build's board dimension and rack size, and unsupported set |
 | `assignment-games.json` | server → client | A games assignment with `expected_data`, two lexicons, a player 1 with a rack info table and a word info table (all three derived files pinned) and the rollout finish, LAMC and a two-level RLAMC on (every key stated), a player 2 that solves its endgame and a nested pre-endgame (every solver key stated), and a static opening (`autoplay_static_bag` 10), at a floor of 0.2.0 |
+| `assignment-games-play-chooser.json` | server → client | A games assignment of what MAGPIE 0.3.0 adds: player 1 a PlayChooser player on a budget of 200,000 movegens a move, with an opening book and all three data tables, and player 2 a simmer that infers with temperatures and steers its inferences, on 2,640,000. Two games, `capture_positions` on, at a floor of 0.3.0, the `winpct_english` file and the three tables among its `expected_data.files` |
 | `assignment-opening-rack.json` | server → client | A rack batch for a simming player: the one job type whose request carries `racks` and a single `player` |
 | `assignment-opening-rack-candidates.json` | server → client | A reissue of two racks for a simming player, with `candidates`: one list of moves per rack, in the form a ranked play reports its `move`, which MAGPIE 0.1.5 and later rank in place of every play |
 | `assignment-leave-generation.json` | server → client | Generation 1, reading the server-built zeroed KLV, and the static `player` the bot plays both seats as |
@@ -100,7 +101,46 @@ The book's bytes are an `expected_data.files` entry of role `book`, path
 `books/<name>.obk`, `tarball_date` null and no `sources`: a worker without
 them installs it with `./download_data.sh --book`. A job with a book player
 has a floor of at least 0.2.0. No fixture has one, since MAGPIE's tests run
-these fixtures and no test machine holds a book.
+these fixtures and no test machine holds a book. (A PlayChooser player's book,
+below, is another setting, and is not pinned.)
+
+## PlayChooser, steering and the data tables (MAGPIE 0.3.0)
+
+Five keys, after `opening_book`, that a player of a games or pairs request may
+state. Each is left out when it says nothing -- the player has no such setting
+-- so a request that uses none is byte for byte what it was before they
+existed. A job with a player that uses any has a `min_magpie_version` of at
+least 0.3.0: an older MAGPIE ignores the keys, and plays a PlayChooser player
+statically. MAGPIE refuses any of the five in an opening-rack or leave
+request.
+
+- `play_chooser`: an object of one key, `book`, which is the name of an opening
+  book (`"CSW24"`) or null. MAGPIE's PlayChooser picks every move of a player
+  that has it. Such a player states `num_plies` 0, a `movegens_per_move` (what
+  each move may cost, required), `win_pct_model`, `utility_w_winpct`,
+  `utility_w_spread`, `utility_spread_scale` and `inference_margin`;
+  `endgame_plies` and `peg_max_bag` are 0; and every other simulation, LAMC,
+  RLAMC and `opening_book` key is null, since PlayChooser makes those choices.
+  Its job's `threading_mode` is `"igp"`. **The book is not pinned**: no
+  `expected_data` entry names it, and a worker without it takes the task and
+  simulates the first move.
+- `inference_steer`: `{"enabled": true, "racks": 500, "rollouts": 60,
+  "max_bag": 20}`, only for a simmer that infers with `inference_temperatures`.
+  Absent, or `{"enabled": false}`, is off, whatever the build's default.
+- `pat`, `inference_temperatures` and `peg_adjust`: the name of a data table
+  (`"CSW24"`, `"CSW24_inftemp"`, `"CSW24_pegadjust"`). Each is an
+  `expected_data.files` entry, of role `pat`, `inftemp` and `pegadjust`, with
+  its `bytes` and `sources` like any other file. Absent is none, whatever the
+  worker has installed. A player with a `pat` is in a job whose files include
+  the win% model of its letter distribution (role `winpct`,
+  `winpct_english`), which MAGPIE reads the weights with.
+
+In a result, each entry of an `inference`'s `leaves` may state a `share`, from
+0 to 1: the leave's part of the likelihood of every leave found. MAGPIE sends
+it when the inference used temperatures, on every leave of it or on none; the
+leaves are then in order of `share`, highest first, and their `draws` in any
+order. A PlayChooser player's positions may have any `analysis`, and an
+`inference` before any `sim`.
 
 A decline's `reason` is one of `missing_data`, `magpie_version`,
 `unknown_job_type`, `derived_mismatch`, `task_failed` and `time_limit`;
@@ -165,7 +205,7 @@ server sends now. The other assignments already state `use_rit: false`.
 
 ## Capturing
 
-The first nine, `decline-time-limit.json` and `result-games-inference.json`
+The first ten, `decline-time-limit.json` and `result-games-inference.json`
 were written by hand. The rest were **captured from a real exchange**:
 `scripts/capture_contract.py` is a recording proxy that sits
 between `magpie contribute` and the backend, forwards everything unchanged, and

@@ -181,6 +181,18 @@ pub const RLAMC_FINISH: bool = true;
 /// depend on a contributor's hardware.
 pub const RLAMC_MIN_PLAY_ITERATIONS: i32 = 50;
 
+// Steering of a simming player's inferences (MAGPIE 0.3.0): off unless a config
+// asks for it, although MAGPIE's CLI has it on. When one does, a setting it
+// leaves out takes these (`INFERENCE_STEER_DEFAULT_*` in
+// `src/def/inference_defs.h`).
+
+/// `-isteerracks` (`INFERENCE_STEER_DEFAULT_RACKS`).
+pub const INFERENCE_STEER_RACKS: i32 = 500;
+/// `-isteerrollouts` (`INFERENCE_STEER_DEFAULT_ROLLOUTS`).
+pub const INFERENCE_STEER_ROLLOUTS: i32 = 60;
+/// `-isteerbag` (`INFERENCE_STEER_DEFAULT_MAX_BAG`).
+pub const INFERENCE_STEER_MAX_BAG: i32 = 20;
+
 // Run-wide, on a games or game-pairs job.
 
 /// `-apstaticbag`: 0, never (`config_contribute_reset_shared_settings`).

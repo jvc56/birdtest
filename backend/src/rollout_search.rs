@@ -357,7 +357,7 @@ fn resolve_level(err: &mut AppError, index: usize, value: &Value) -> RlamcLevel 
 /// `value` as a search's object, its keys checked: unknown ones refused, and
 /// with `enabled` false every other one too (`what` names them in the error).
 /// `None` when there is nothing more to read.
-fn switch_object<'a>(
+pub(crate) fn switch_object<'a>(
     err: &mut AppError,
     field: &str,
     value: &'a Value,
@@ -391,11 +391,11 @@ fn switch_object<'a>(
 }
 
 /// One field's problem, added to `err`.
-fn refuse(err: &mut AppError, field: impl Into<String>, message: impl Into<String>) {
+pub(crate) fn refuse(err: &mut AppError, field: impl Into<String>, message: impl Into<String>) {
     err.fields.push((field.into(), message.into()));
 }
 
-fn unknown_keys(err: &mut AppError, prefix: &str, map: &Map<String, Value>, keys: &[&str]) {
+pub(crate) fn unknown_keys(err: &mut AppError, prefix: &str, map: &Map<String, Value>, keys: &[&str]) {
     for key in map.keys().filter(|k| !keys.contains(&k.as_str())) {
         refuse(err, format!("{prefix}.{key}"), format!("is not a setting; the settings are {}", keys.join(", ")));
     }
@@ -403,10 +403,10 @@ fn unknown_keys(err: &mut AppError, prefix: &str, map: &Map<String, Value>, keys
 
 /// Reads one object's settings, each problem a field error under `prefix`. A
 /// key left out or null takes its default.
-struct Reader<'a> {
-    err: &'a mut AppError,
-    prefix: String,
-    map: &'a Map<String, Value>,
+pub(crate) struct Reader<'a> {
+    pub(crate) err: &'a mut AppError,
+    pub(crate) prefix: String,
+    pub(crate) map: &'a Map<String, Value>,
 }
 
 impl Reader<'_> {
@@ -418,7 +418,7 @@ impl Reader<'_> {
         refuse(self.err, format!("{}.{key}", self.prefix), message);
     }
 
-    fn int(&mut self, key: &str, min: i64, max: i64, default: i32) -> i32 {
+    pub(crate) fn int(&mut self, key: &str, min: i64, max: i64, default: i32) -> i32 {
         let Some(value) = self.value(key) else { return default };
         match value.as_i64() {
             Some(n) if (min..=max).contains(&n) => n as i32,

@@ -124,6 +124,13 @@ fn classify(entry_path: &str) -> Option<(String, String, String)> {
         "lexica" if basename.ends_with(".klv2") => ("klv", ".klv2"),
         "letterdistributions" if basename.ends_with(".csv") => ("letterdist", ".csv"),
         "layouts" if basename.ends_with(".txt") => ("layout", ".txt"),
+        // Three kinds of table beside the win% models, told apart by name as
+        // MAGPIE names them (`LEAVES_INFERENCE_TEMPERATURES_SUFFIX`,
+        // `LEXICON_PEG_ADJUST_SUFFIX`). The name keeps the suffix, which is
+        // the name MAGPIE loads one by.
+        "strategy" if basename.ends_with(".pat") => ("pat", ".pat"),
+        "strategy" if basename.ends_with("_inftemp.csv") => ("inftemp", ".csv"),
+        "strategy" if basename.ends_with("_pegadjust.csv") => ("pegadjust", ".csv"),
         "strategy" if basename.ends_with(".csv") => ("winpct", ".csv"),
         _ => return None,
     };
@@ -157,15 +164,16 @@ fn keeps_content(role: &str) -> bool {
 /// digest, so two tarballs carrying the same lexicon upload it once.
 ///
 /// The server builds derived files from a lexicon and its leaves, and it
-/// serves any of the three to a worker whose own copy is not the one a job
-/// pins (`/api/worker/input`). A win% model is here for the second reason
-/// alone: the server neither reads one nor builds from one, but a job that
+/// serves any of them to a worker whose own copy is not the one a job pins
+/// (`/api/worker/input`). A win% model, and each of the small tables beside it
+/// (`play_chooser::TABLES`), is here for the second reason alone: the server
+/// neither reads one nor builds from one, but a job that
 /// pins bytes no tarball carries any more is a job nobody new can run unless
 /// the server can hand them over. Until 2026-11 win% models were not stored;
 /// a row imported before then gets its object from the next import of a
 /// tarball that carries the same bytes (see `stage`).
 fn stores_object(role: &str) -> bool {
-    matches!(role, "kwg" | "klv" | "winpct")
+    matches!(role, "kwg" | "klv" | "winpct" | "pat" | "inftemp" | "pegadjust")
 }
 
 /// The object-store key for a file's bytes. Keyed by digest, not by path:
@@ -1018,7 +1026,7 @@ async fn finish_staging(pool: &sqlx::PgPool, import_id: Uuid, tarball_sha256: &s
     Ok(())
 }
 
-/// Puts every lexicon, leaves file and win% model into the object store, and
+/// Puts every lexicon, leaves file and strategy table into the object store, and
 /// takes its bytes back out of memory.
 ///
 /// Uploaded at staging time because that is when the bytes exist: the archive
@@ -1041,7 +1049,7 @@ async fn upload_inputs(state: &AppState, files: &mut [ImportedFile]) -> AppResul
         state.artifacts.put(&key, bytes).await?;
         uploaded += 1;
     }
-    tracing::info!(uploaded, "stored lexicon, leaves and win% bytes");
+    tracing::info!(uploaded, "stored lexicon, leaves and strategy table bytes");
     Ok(())
 }
 
@@ -1250,6 +1258,18 @@ mod tests {
             classify("data/strategy/winpct.csv"),
             Some(("strategy/winpct.csv".into(), "winpct".into(), "winpct".into()))
         );
+        for (path, role, name) in [
+            ("strategy/CSW24.pat", "pat", "CSW24"),
+            ("strategy/CSW24_super21.pat", "pat", "CSW24_super21"),
+            ("strategy/CSW24_inftemp.csv", "inftemp", "CSW24_inftemp"),
+            ("strategy/CSW24_pegadjust.csv", "pegadjust", "CSW24_pegadjust"),
+            ("strategy/winpct_english.csv", "winpct", "winpct_english"),
+        ] {
+            assert_eq!(
+                classify(&format!("data/{path}")),
+                Some((path.into(), role.into(), name.into()))
+            );
+        }
     }
 
     #[test]
@@ -1268,15 +1288,16 @@ mod tests {
     }
 
     /// The server builds a reference wordmap from a lexicon, and serves a
-    /// worker any
-    /// pinned lexicon, leaves file or win% model it does not have, so all
-    /// three have to be fetchable afterwards. Distributions and layouts are
+    /// worker any pinned lexicon, leaves file, win% model or data table it
+    /// does not have, so all of them have to be fetchable afterwards. Distributions and layouts are
     /// served from the row.
     #[test]
     fn the_roles_a_build_or_a_worker_needs_go_to_the_object_store() {
         assert!(stores_object("kwg"));
         assert!(stores_object("klv"));
-        assert!(stores_object("winpct"));
+        for role in ["winpct", "pat", "inftemp", "pegadjust"] {
+            assert!(stores_object(role), "{role}");
+        }
         assert!(!stores_object("letterdist"));
         assert!(!stores_object("layout"));
         // Keyed by digest, so the same bytes under two paths are one object
@@ -1293,7 +1314,9 @@ mod tests {
         assert!(!keeps_content("kwg"));
         assert!(!keeps_content("klv"));
         // 800 KB, and nothing server-side reads one either: the object store.
-        assert!(!keeps_content("winpct"));
+        for role in ["winpct", "pat", "inftemp", "pegadjust"] {
+            assert!(!keeps_content(role), "{role}");
+        }
     }
 
     /// Builds a gzipped tar in memory from (path, bytes) pairs.
@@ -1395,17 +1418,21 @@ mod tests {
     #[test]
     fn a_symlink_alias_is_pinned_with_its_targets_bytes() {
         let archive = tarball_with_links(
-            &[("data/lexica/CSW21_super21.klv2", b"klv-bytes" as &[u8])],
+            &[
+                ("data/lexica/CSW21_super21.klv2", b"klv-bytes" as &[u8]),
+                ("data/strategy/CSW24.pat", b"pat-bytes"),
+            ],
             &[
                 ("data/lexica/CSW24_super21.klv2", "CSW21_super21.klv2"),
                 ("data/lexica/CSW15_super21.klv2", "./CSW24_super21.klv2"),
                 ("data/lexica/CSW12_super21.klv2", "../lexica/CSW21_super21.klv2"),
                 // Outside anything birdtest pins: skipped, as a file there is.
-                ("data/strategy/NWL23_super21.pat", "CSW24_super21.pat"),
+                ("data/lexica/WOW24.rvt", "NWL23.rvt"),
+                ("data/strategy/OSWI.pat", "CSW24.pat"),
             ],
         );
         let files = walk_archive(&archive, None).unwrap();
-        assert_eq!(files.len(), 4, "{files:?}");
+        assert_eq!(files.len(), 6, "{files:?}");
         let digest = hex::encode(Sha256::digest(b"klv-bytes"));
         for name in ["CSW21_super21", "CSW24_super21", "CSW15_super21", "CSW12_super21"] {
             let file = files.iter().find(|f| f.name == name).unwrap();
@@ -1413,8 +1440,10 @@ mod tests {
             assert_eq!(file.path, format!("lexica/{name}.klv2"));
             assert_eq!(file.object_key.as_deref(), Some(input_object_key(&digest).as_str()));
         }
-        // One upload for the one set of bytes.
-        assert_eq!(files.iter().filter(|f| f.stored.is_some()).count(), 1);
+        let oswi = files.iter().find(|f| f.name == "OSWI").unwrap();
+        assert_eq!((oswi.role.as_str(), oswi.sha256.as_str()), ("pat", hex::encode(Sha256::digest(b"pat-bytes")).as_str()));
+        // One upload for each set of bytes.
+        assert_eq!(files.iter().filter(|f| f.stored.is_some()).count(), 2);
     }
 
     /// U-ARCHIVE-5b: an alias counts as its target's bytes against the caps,

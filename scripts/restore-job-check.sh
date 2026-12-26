@@ -19,7 +19,8 @@
 #     for a job the scratch copy holds nothing of, and against a copy taken
 #     after the purge from a job that went on running;
 #   - a deleted job comes back whole: its jobs row (inactive), its config, and
-#     the player config and input data deleted with it;
+#     the player configs and input data deleted with it, a PlayChooser
+#     player's data tables among them;
 #   - COPYBACK_DUMP_ONLY loads nothing;
 #   - a row production holds under a restored row's key with other contents --
 #     a generation re-seeded because §2.0 was skipped -- stops it, with that
@@ -150,12 +151,26 @@ SELECT '00000000-0000-0000-0000-00000000000b', 1, gen_random_uuid(), ARRAY['R000
 FROM generate_series(1, 3);
 INSERT INTO input_data (id, path, role, name, sha256, bytes, tarball_date)
 VALUES ('00000000-0000-0000-0000-0000000000e1', 'lexica/CHECK.kwg', 'kwg', 'CHECK', repeat('e', 64), 3, '20260101'),
-       ('00000000-0000-0000-0000-0000000000e2', 'lexica/CHECK.klv2', 'klv', 'CHECK', repeat('f', 64), 3, '20260101');
+       ('00000000-0000-0000-0000-0000000000e2', 'lexica/CHECK.klv2', 'klv', 'CHECK', repeat('f', 64), 3, '20260101'),
+       ('00000000-0000-0000-0000-0000000000e3', 'strategy/winpct_check.csv', 'winpct', 'winpct_check', repeat('3', 64), 3, '20260101'),
+       ('00000000-0000-0000-0000-0000000000e4', 'strategy/CHECK.pat', 'pat', 'CHECK', repeat('4', 64), 3, '20260101'),
+       ('00000000-0000-0000-0000-0000000000e5', 'strategy/CHECK_inftemp.csv', 'inftemp', 'CHECK_inftemp', repeat('5', 64), 3, '20260101'),
+       ('00000000-0000-0000-0000-0000000000e6', 'strategy/CHECK_pegadjust.csv', 'pegadjust', 'CHECK_pegadjust', repeat('6', 64), 3, '20260101');
 INSERT INTO player_configs (id, name, recorder_type, sort_strategy, kwg_id, klv_id, num_plies, num_plays,
                             num_plies_recorded, num_plays_recorded, use_wordmap, use_rit, use_wit, movegen_margin, created_by)
 VALUES ('00000000-0000-0000-0000-0000000000f1', 'check-static', 'best', 'equity',
         '00000000-0000-0000-0000-0000000000e1', '00000000-0000-0000-0000-0000000000e2', 0, 100, 2, 10,
         false, false, false, 5, (SELECT id FROM users));
+INSERT INTO player_configs (id, name, recorder_type, sort_strategy, kwg_id, klv_id, num_plies, num_plays,
+                            num_plies_recorded, num_plays_recorded, use_wordmap, use_rit, use_wit, movegen_margin, created_by,
+                            play_chooser, movegens_per_move, winpct_id, inference_margin, utility_w_winpct,
+                            utility_w_spread, utility_spread_scale, pat_id, inftemp_id, pegadjust_id)
+VALUES ('00000000-0000-0000-0000-0000000000f3', 'check-chooser', 'best', 'equity',
+        '00000000-0000-0000-0000-0000000000e1', '00000000-0000-0000-0000-0000000000e2', 0, 100, 2, 5,
+        false, false, false, 5, (SELECT id FROM users),
+        '{"book": null}', 200000, '00000000-0000-0000-0000-0000000000e3', 5, 1, 0.5, 100,
+        '00000000-0000-0000-0000-0000000000e4', '00000000-0000-0000-0000-0000000000e5',
+        '00000000-0000-0000-0000-0000000000e6');
 INSERT INTO jobs (id, job_type, status, allocation, variant,
                   letterdist_id, layout_id, created_by, bingo_bonus, sim_cutoff)
 SELECT '00000000-0000-0000-0000-00000000000d', 'games', 'active', 100, 'classic',
@@ -164,7 +179,7 @@ SELECT '00000000-0000-0000-0000-00000000000d', 'games', 'active', 100, 'classic'
 INSERT INTO job_game_config (job_id, player1_config_id, player2_config_id, games_per_batch,
                              test_enabled, min_games, max_games)
 VALUES ('00000000-0000-0000-0000-00000000000d', '00000000-0000-0000-0000-0000000000f1',
-        '00000000-0000-0000-0000-0000000000f1', 10, true, 100, 1000);
+        '00000000-0000-0000-0000-0000000000f3', 10, true, 100, 1000);
 -- A rating pool whose newest run has seen its evidence: a restore must leave it
 -- to refit.
 INSERT INTO player_configs (id, name, recorder_type, sort_strategy, kwg_id, klv_id, num_plies, num_plays,
@@ -252,8 +267,9 @@ INSERT INTO audit_log (action, target_type, target_id, job_id)
 VALUES ('job.purged', 'job', '$GAMES', '$GAMES'), ('job.purged', 'job', '$LEAVE', '$LEAVE'),
        ('job.deleted', 'job', '$DELETED', NULL);
 DELETE FROM jobs WHERE id = '$DELETED';
-DELETE FROM player_configs WHERE id = '00000000-0000-0000-0000-0000000000f1';
-DELETE FROM input_data WHERE id = '00000000-0000-0000-0000-0000000000e2';
+DELETE FROM player_configs WHERE id IN ('00000000-0000-0000-0000-0000000000f1', '00000000-0000-0000-0000-0000000000f3');
+DELETE FROM input_data WHERE name = 'CHECK' AND role IN ('klv', 'pat')
+                          OR name IN ('winpct_check', 'CHECK_inftemp', 'CHECK_pegadjust');
 -- The archive, as archive.rs leaves one: its rows, and the job's analyses,
 -- standings and requests freed.
 INSERT INTO job_archives (job_id, state, attempt, results_key, search_key, search_blocks, search_racks,
@@ -360,6 +376,12 @@ out=$(restore "$DELETED") || fail "the deleted job's restore failed: $(tail -5 <
 [[ "$(val "$PROD" "SELECT count(*) FROM job_game_config c JOIN player_configs p ON p.id = c.player1_config_id
                     JOIN input_data k ON k.id = p.klv_id WHERE c.job_id = '$DELETED'")" == 1 ]] \
   || fail "its config, player config or input data did not come back"
+[[ "$(val "$PROD" "SELECT w.name || ' ' || t.name || ' ' || i.name || ' ' || g.name || ' ' || p.play_chooser::text
+                    FROM job_game_config c JOIN player_configs p ON p.id = c.player2_config_id
+                    JOIN input_data w ON w.id = p.winpct_id JOIN input_data t ON t.id = p.pat_id
+                    JOIN input_data i ON i.id = p.inftemp_id JOIN input_data g ON g.id = p.pegadjust_id
+                    WHERE c.job_id = '$DELETED'")" == 'winpct_check CHECK CHECK_inftemp CHECK_pegadjust {"book": null}' ]] \
+  || fail "its PlayChooser player or that player's data tables did not come back"
 
 echo "-- every rating pool is left to refit on the restored rows"
 [[ "$(val "$PROD" "SELECT count(*) FROM rating_runs WHERE evidence_games IS NOT NULL")" == 0 ]] \

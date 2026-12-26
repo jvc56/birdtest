@@ -30,6 +30,8 @@ pub fn router() -> Router<AppState> {
         .route("/jobs/:id/board", get(job_board))
         .route("/jobs/:id/positions", get(job_positions))
         .route("/jobs/:id/positions/random", get(random_position))
+        .route("/jobs/:id/games/random", get(random_game))
+        .route("/jobs/:id/games/:task_id/:game_index", get(saved_game))
         .route("/jobs/:id/stream", get(job_stream))
         .route("/player-configs", get(list_player_configs))
         .route("/player-configs/:id", get(player_config))
@@ -333,12 +335,20 @@ struct PlayerSettings {
     peg_nested_cand_caps: Option<Vec<i32>>,
     peg_nested_max_depth: Option<i32>,
     peg_nested_strides: Option<Vec<i32>>,
-    /// The rollout finish, LAMC and RLAMC: null for a static player.
+    /// The rollout finish, LAMC and RLAMC: null for a player that is not a simmer.
     sim_finish: Option<bool>,
     lamc: Option<crate::rollout_search::Lamc>,
     rlamc: Option<crate::rollout_search::Rlamc>,
     /// The opening book the player opens each game with, or null.
     opening_book: Option<crate::opening_book::OpeningBookPin>,
+    /// Set for a player whose every move PlayChooser picks.
+    play_chooser: Option<crate::play_chooser::PlayChooser>,
+    /// Null for a player that does not simulate, or made without it: off.
+    inference_steer: Option<crate::play_chooser::InferenceSteer>,
+    /// The data tables the player reads, by name, or null.
+    pat: Option<String>,
+    inference_temperatures: Option<String>,
+    peg_adjust: Option<String>,
 }
 
 fn no_role(role: &&'static str) -> bool {
@@ -390,6 +400,11 @@ impl PlayerSettings {
             lamc: c.lamc.map(|json| json.0),
             rlamc: c.rlamc.map(|json| json.0),
             opening_book: c.opening_book.map(|json| json.0),
+            play_chooser: c.play_chooser.map(|json| json.0),
+            inference_steer: c.inference_steer.map(|json| json.0),
+            pat: named.pat_name,
+            inference_temperatures: named.inftemp_name,
+            peg_adjust: named.pegadjust_name,
         }
     }
 }
@@ -1361,9 +1376,13 @@ async fn job_letters(state: &AppState, job: &Job) -> AppResult<LetterDistributio
 /// with its first two plies' statistics ([`FIRST_PLIES`]) -- and what was
 /// inferred of the opponent's leave first, when anything was (`null`
 /// otherwise), in one primary-key read of `position_analysis_inference`.
+///
+/// `most_moves` bounds the ranked moves of each, and the move played is
+/// there whatever its rank; `None` is every move the job kept.
 async fn saved_positions(
     state: &AppState,
     rows: Vec<sqlx::postgres::PgRow>,
+    most_moves: Option<i16>,
 ) -> AppResult<Vec<serde_json::Value>> {
     let ids: Vec<i64> = rows.iter().map(|r| r.get("id")).collect();
     let mut moves: HashMap<i64, Vec<serde_json::Value>> = HashMap::new();
@@ -1371,10 +1390,13 @@ async fn saved_positions(
         "SELECT m.record_id, m.rank, m.move, m.score, m.equity, m.iterations, m.win_percentage,
                 m.mean_spread, m.fidelity_plies, {FIRST_PLIES}
          FROM position_analysis_moves m
+         JOIN position_analysis_records r ON r.id = m.record_id
          WHERE m.record_id = ANY($1)
+           AND ($2::smallint IS NULL OR m.rank <= $2 OR m.move = r.played_move)
          ORDER BY m.record_id, m.rank"
     ))
     .bind(&ids)
+    .bind(most_moves)
     .fetch_all(&state.read_pool)
     .await?
     {
@@ -1451,7 +1473,7 @@ async fn saved_positions_with_partners(
     rows: Vec<sqlx::postgres::PgRow>,
 ) -> AppResult<Vec<serde_json::Value>> {
     if job.job_type != JobType::GamePairs {
-        return saved_positions(state, rows).await;
+        return saved_positions(state, rows, None).await;
     }
     let mut tasks = Vec::with_capacity(rows.len());
     let mut games = Vec::with_capacity(rows.len());
@@ -1484,12 +1506,12 @@ async fn saved_positions_with_partners(
         )
     };
     let mut partners: HashMap<(String, i64, i64), serde_json::Value> =
-        saved_positions(state, partner_rows)
+        saved_positions(state, partner_rows, None)
             .await?
             .into_iter()
             .map(|partner| (key(&partner), partner))
             .collect();
-    let mut items = saved_positions(state, rows).await?;
+    let mut items = saved_positions(state, rows, None).await?;
     for item in &mut items {
         let (task, game, turn) = key(item);
         let partner = partners.remove(&(task, game ^ 1, turn)).unwrap_or(serde_json::Value::Null);
@@ -1570,9 +1592,59 @@ async fn job_positions(
     Ok(Json(super::CursorPage { items, total: -1, per_page: limit, next_cursor }))
 }
 
-/// Tasks a random position is looked for in before the newest position is
-/// taken instead: a task still being played has none yet.
+/// Tasks a random position or game is looked for in before the newest
+/// position is taken instead: a task still being played has none yet.
 const RANDOM_POSITION_TRIES: usize = 8;
+
+/// The first row `in_task` finds in a random task of the job, or the job's
+/// newest position ([`POSITION_COLUMNS`]) when a few tasks have none; `None`
+/// for a job that has captured nothing. `in_task` reads from `task`, the task
+/// drawn, with `$3` a random number from 0 up to 1. See [`random_position`]
+/// for why it is drawn so.
+async fn in_random_task(
+    pool: &sqlx::PgPool,
+    job_id: Uuid,
+    in_task: &str,
+) -> AppResult<Option<sqlx::postgres::PgRow>> {
+    use rand::Rng;
+    let (low, high): (Option<i64>, Option<i64>) =
+        sqlx::query_as("SELECT min(seed), max(seed) FROM tasks WHERE job_id = $1")
+            .bind(job_id)
+            .fetch_one(pool)
+            .await?;
+    if let (Some(low), Some(high)) = (low, high) {
+        for _ in 0..RANDOM_POSITION_TRIES {
+            let (seed, at) = {
+                let mut rng = rand::thread_rng();
+                (rng.gen_range(low..=high), rng.gen::<f64>())
+            };
+            let row = sqlx::query(&format!(
+                "WITH task AS (
+                     SELECT id FROM tasks WHERE job_id = $1 AND seed >= $2 ORDER BY seed LIMIT 1
+                 )
+                 {in_task}"
+            ))
+            .bind(job_id)
+            .bind(seed)
+            .bind(at)
+            .fetch_optional(pool)
+            .await?;
+            if row.is_some() {
+                return Ok(row);
+            }
+        }
+    }
+    // The head of `position_analysis_records_feed_idx`.
+    Ok(sqlx::query(&format!(
+        "SELECT {POSITION_COLUMNS} FROM position_analysis_records r
+         WHERE r.job_id = $1 AND r.game_index IS NOT NULL
+         ORDER BY r.submitted_at DESC, r.id DESC
+         LIMIT 1"
+    ))
+    .bind(job_id)
+    .fetch_optional(pool)
+    .await?)
+}
 
 /// One position a games or game-pairs job captured, drawn at random, with its
 /// ranked moves; `null` when the job has captured none. Signed-in users only,
@@ -1593,58 +1665,127 @@ async fn random_position(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> AppResult<Json<Option<serde_json::Value>>> {
-    use rand::Rng;
     let job = capturing_job(&state, id).await?;
-    let pool = &state.read_pool;
-    let (low, high): (Option<i64>, Option<i64>) =
-        sqlx::query_as("SELECT min(seed), max(seed) FROM tasks WHERE job_id = $1")
-            .bind(id)
-            .fetch_one(pool)
-            .await?;
-
-    let mut row = None;
-    if let (Some(low), Some(high)) = (low, high) {
-        for _ in 0..RANDOM_POSITION_TRIES {
-            let (seed, at) = {
-                let mut rng = rand::thread_rng();
-                (rng.gen_range(low..=high), rng.gen::<f64>())
-            };
-            row = sqlx::query(&format!(
-                "WITH task AS (
-                     SELECT id FROM tasks WHERE job_id = $1 AND seed >= $2 ORDER BY seed LIMIT 1
-                 )
-                 SELECT {POSITION_COLUMNS} FROM position_analysis_records r
+    let row = in_random_task(
+        &state.read_pool,
+        id,
+        &format!(
+            "SELECT {POSITION_COLUMNS} FROM position_analysis_records r
+             WHERE r.task_id = (SELECT id FROM task) AND r.game_index IS NOT NULL
+             ORDER BY r.game_index, r.turn_number
+             OFFSET floor($3 * (
+                 SELECT count(*) FROM position_analysis_records r
                  WHERE r.task_id = (SELECT id FROM task) AND r.game_index IS NOT NULL
-                 ORDER BY r.game_index, r.turn_number
-                 OFFSET floor($3 * (
-                     SELECT count(*) FROM position_analysis_records r
-                     WHERE r.task_id = (SELECT id FROM task) AND r.game_index IS NOT NULL
-                 ))::bigint
-                 LIMIT 1"
-            ))
-            .bind(id)
-            .bind(seed)
-            .bind(at)
-            .fetch_optional(pool)
-            .await?;
-            if row.is_some() {
-                break;
-            }
+             ))::bigint
+             LIMIT 1"
+        ),
+    )
+    .await?;
+    Ok(Json(saved_positions_with_partners(&state, &job, row.into_iter().collect()).await?.pop()))
+}
+
+/// The most ranked moves each turn of a whole game carries, the move played
+/// beside them. A page steps through the game a turn at a time; at a hundred
+/// moves a turn, which a job may record, one game was a megabyte.
+const GAME_MOVES_PER_TURN: i16 = 15;
+
+/// A saved game: every position kept of it, in turn order.
+#[derive(Serialize)]
+struct SavedGame {
+    game_index: i16,
+    /// In turn order, each as `/positions` shows one but without a `partner`.
+    /// The first is not turn 0 when that move came from an opening book, from
+    /// which MAGPIE records no position.
+    positions: Vec<serde_json::Value>,
+}
+
+/// What a page steps through: a game, or for a game-pairs job both of a
+/// pair's, the lower `game_index` first. Two lists, not one of partners: the
+/// games differ in length once they diverge, and pairing them turn by turn
+/// drops the end of the longer.
+#[derive(Serialize)]
+struct SavedGames {
+    task_id: Uuid,
+    games: Vec<SavedGame>,
+}
+
+/// The saved game `game_index` of a task, with its pair's other game when the
+/// job plays pairs. One read through `position_analysis_records_in_game_idx
+/// (task_id, game_index, turn_number)`, and one each of the moves and the
+/// inferences. Empty when nothing was saved of either.
+async fn load_saved_games(
+    state: &AppState,
+    job: &Job,
+    task_id: Uuid,
+    game_index: i16,
+) -> AppResult<SavedGames> {
+    let indexes = if job.job_type == JobType::GamePairs {
+        vec![game_index & !1, game_index | 1]
+    } else {
+        vec![game_index]
+    };
+    let rows = sqlx::query(&format!(
+        "SELECT {POSITION_COLUMNS} FROM position_analysis_records r
+         WHERE r.task_id = $1 AND r.game_index = ANY($2) AND r.game_index IS NOT NULL
+           AND r.job_id = $3
+         ORDER BY r.game_index, r.turn_number"
+    ))
+    .bind(task_id)
+    .bind(&indexes)
+    .bind(job.id)
+    .fetch_all(&state.read_pool)
+    .await?;
+    let mut games: Vec<SavedGame> = Vec::new();
+    let played: Vec<i16> = rows.iter().map(|r| r.get("game_index")).collect();
+    let positions = saved_positions(state, rows, Some(GAME_MOVES_PER_TURN)).await?;
+    for (game_index, position) in played.into_iter().zip(positions) {
+        match games.last_mut() {
+            Some(game) if game.game_index == game_index => game.positions.push(position),
+            _ => games.push(SavedGame { game_index, positions: vec![position] }),
         }
     }
-    if row.is_none() {
-        // The head of `position_analysis_records_feed_idx`.
-        row = sqlx::query(&format!(
-            "SELECT {POSITION_COLUMNS} FROM position_analysis_records r
-             WHERE r.job_id = $1 AND r.game_index IS NOT NULL
-             ORDER BY r.submitted_at DESC, r.id DESC
-             LIMIT 1"
-        ))
-        .bind(id)
-        .fetch_optional(pool)
-        .await?;
+    Ok(SavedGames { task_id, games })
+}
+
+/// Every position a job saved of one game, or of one pair's two, for the page
+/// to step through without asking again. Public, as the positions are.
+async fn saved_game(
+    State(state): State<AppState>,
+    Path((id, task_id, game_index)): Path<(Uuid, Uuid, i16)>,
+) -> AppResult<Json<SavedGames>> {
+    let job = capturing_job(&state, id).await?;
+    let games = load_saved_games(&state, &job, task_id, game_index).await?;
+    if games.games.is_empty() {
+        return Err(AppError::not_found("this job saved no positions of that game"));
     }
-    Ok(Json(saved_positions_with_partners(&state, &job, row.into_iter().collect()).await?.pop()))
+    Ok(Json(games))
+}
+
+/// A game, or a pair, drawn at random from those a job saved positions of, as
+/// [`saved_game`] returns it; `null` when it has saved none. A random task as
+/// [`random_position`] draws one, then one of its games: their indexes run
+/// from 0, and every game has a position, so two probes of the same index.
+async fn random_game(
+    State(state): State<AppState>,
+    Path(id): Path<Uuid>,
+) -> AppResult<Json<Option<SavedGames>>> {
+    let job = capturing_job(&state, id).await?;
+    let row = in_random_task(
+        &state.read_pool,
+        id,
+        "SELECT r.task_id, r.game_index FROM position_analysis_records r
+         WHERE r.task_id = (SELECT id FROM task)
+           AND r.game_index >= floor($3 * (1 + (
+               SELECT max(r.game_index) FROM position_analysis_records r
+               WHERE r.task_id = (SELECT id FROM task)
+           )))::int
+         ORDER BY r.game_index
+         LIMIT 1",
+    )
+    .await?;
+    let Some(row) = row else { return Ok(Json(None)) };
+    let (task_id, game_index) = (row.get("task_id"), row.get("game_index"));
+    Ok(Json(Some(load_saved_games(&state, &job, task_id, game_index).await?)))
 }
 
 /// What a saved position is drawn on: the job's board and what its tiles

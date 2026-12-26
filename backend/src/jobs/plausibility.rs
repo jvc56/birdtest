@@ -177,10 +177,15 @@ pub const MAX_INFERRED_LEAVES: usize = 10;
 
 /// What a position says was inferred of the opponent's leave: only for a
 /// simulated position with a previous move to infer from (MAGPIE infers for a
-/// simulation, from the opponent's last move); at most ten leaves, most drawn
+/// simulation, from the opponent's last move); at most ten leaves, likeliest
 /// first, none drawn more often than all of them together, each a leave --
 /// at most a rack less the tile played -- and no more of them listed than
 /// were found; figures that are figures.
+///
+/// The likeliest is the most drawn, unless the inference weighed racks by
+/// temperature: MAGPIE then orders the leaves by each one's part of the total
+/// likelihood and says it (`share`, on every leave), and the draws, still raw
+/// counts, come in any order.
 pub fn check_inference(
     inference: &InferenceSummary,
     analysis: Analysis,
@@ -213,16 +218,42 @@ pub fn check_inference(
         return refuse(format!("an inferred average equity of {} is not one", inference.average_equity));
     }
     let mut previous = i64::MAX;
+    let by_share = inference.leaves.first().is_some_and(|leave| leave.share.is_some());
+    let (mut previous_share, mut total_share) = (1.0, 0.0);
     for leave in &inference.leaves {
         let tiles = rack_tiles(&leave.leave);
         if tiles.is_none_or(|tiles| tiles >= RACK_SIZE) {
             return refuse(format!("{:?} is not a leave", leave.leave));
         }
-        if leave.draws < 1 || leave.draws > inference.total_draws || leave.draws > previous {
+        if leave.draws < 1
+            || leave.draws > inference.total_draws
+            || (!by_share && leave.draws > previous)
+        {
             return refuse(format!(
                 "inferred leave {:?} drawn {} times, out of order or out of {} draws",
                 leave.leave, leave.draws, inference.total_draws
             ));
+        }
+        if leave.share.is_some() != by_share {
+            return refuse(format!(
+                "inferred leave {:?} {} share of the likelihood, unlike the first",
+                leave.leave,
+                if by_share { "states no" } else { "states a" }
+            ));
+        }
+        if let Some(share) = leave.share {
+            if !(0.0..=1.0).contains(&share) {
+                return refuse(format!("inferred leave {:?} has a share of {share}, not from 0 to 1", leave.leave));
+            }
+            total_share += share;
+            // Room for the rounding of ten numbers written as text.
+            if share > previous_share || total_share > 1.0 + 1e-6 {
+                return refuse(format!(
+                    "inferred leave {:?} has a share of {share}, out of order or more than is left",
+                    leave.leave
+                ));
+            }
+            previous_share = share;
         }
         if !leave.equity.is_finite() || leave.equity.abs() > MAX_ABS_EQUITY {
             return refuse(format!("inferred leave {:?} has an equity of {}", leave.leave, leave.equity));
@@ -481,7 +512,10 @@ pub fn check_analysis(analysis: Analysis, moves: &[MoveEntry], context: &str) ->
 /// inference only before a simulation, and only with `use_inference`. An
 /// endgame solve searches no deeper than the `endgame_plies` it was given,
 /// and a pre-endgame ranks no deeper than its `peg_stage_top_k` schedule
-/// reaches (`deepest_peg_fidelity`).
+/// reaches (`deepest_peg_fidelity`). A PlayChooser player (`play_chooser`)
+/// has none of these settings and chooses among all four itself, its depths
+/// and schedule with them, so only what no MAGPIE could run is refused of one
+/// (`check_analysis`).
 /// A captured position names the player who moved from it, and is checked
 /// against that player alone; an opening rack has one player. The rule is
 /// what the mover could not have run is impossible, which is the bar every
@@ -514,6 +548,9 @@ pub fn check_analyses_against_players(
             },
             None => players.to_vec(),
         };
+        if movers.iter().any(|p| p.play_chooser.is_some()) {
+            continue;
+        }
         let simulates = movers.iter().any(|p| p.num_plies > 0);
         // Sent as null for a static player; a simmer states it. Read as
         // "might" unless it says no.
@@ -976,6 +1013,85 @@ mod tests {
         assert!(check(peg(), &[&player(0, None, 0, 2)]).is_err());
     }
 
+    /// U-PLAUS-10: a PlayChooser player has 0 plies and no solver settings, and
+    /// chooses a simulation, an inference or a solve itself, turn by turn. So
+    /// any analysis MAGPIE can make is one it could have run -- and only as
+    /// the mover: the other seat is held to its own settings.
+    #[test]
+    fn a_play_chooser_can_run_any_analysis() {
+        use super::Analysis::*;
+        let mut chooser = player(0, None, 0, 0);
+        chooser.play_chooser = Some(crate::play_chooser::PlayChooser { book: None });
+        let static_player = player(0, None, 0, 0);
+        let mut inferred =
+            analysed(Sim, vec![MoveEntry { win_percentage: Some(50.0), ..move_entry(30, 31.5) }]);
+        inferred.inference = Some(inference(&[(20, None)]));
+        for position in [
+            inferred,
+            analysed(Peg, vec![solved(12.0, 40, Some(62.5))]),
+            analysed(Endgame, vec![solved(12.0, 25, None)]),
+            analysed(Static, vec![move_entry(30, 31.5)]),
+        ] {
+            let by = |seat| PositionAnalysis { player: Some(seat), ..position.clone() };
+            let players = [&chooser, &static_player];
+            assert!(check_analyses_against_players(&[by(1)], &players, "x").is_ok(), "{position:?}");
+            assert_eq!(
+                check_analyses_against_players(&[by(2)], &players, "x").is_ok(),
+                position.analysis == Static,
+                "{position:?}"
+            );
+        }
+    }
+
+    /// An inference of 100 draws whose leaves have these draws and shares.
+    fn inference(leaves: &[(i64, Option<f64>)]) -> InferenceSummary {
+        InferenceSummary {
+            num_leaves: 40,
+            total_draws: 100,
+            average_equity: 12.0,
+            leaves: leaves
+                .iter()
+                .map(|&(draws, share)| crate::jobs::handler::InferredLeave {
+                    leave: "ERS".into(),
+                    draws,
+                    equity: 14.5,
+                    share,
+                })
+                .collect(),
+        }
+    }
+
+    /// U-PLAUS-11: leaves are listed likeliest first. Without shares that is
+    /// by draws. With them -- an inference that weighed racks by temperature
+    /// -- it is by share, and the draws may come in any order: held to the
+    /// first rule, a quarter of such inferences would have refused their
+    /// whole result.
+    #[test]
+    fn inferred_leaves_are_in_order_of_share_or_else_of_draws() {
+        let check = |leaves: &[(i64, Option<f64>)]| {
+            check_inference(&inference(leaves), Analysis::Sim, 3, true, "x")
+        };
+        assert!(check(&[]).is_ok());
+        assert!(check(&[(20, None), (20, None), (5, None)]).is_ok());
+        assert!(check(&[(5, None), (20, None)]).is_err());
+
+        assert!(check(&[(5, Some(0.5)), (20, Some(0.25)), (1, Some(0.25))]).is_ok());
+        assert!(check(&[(5, Some(1.0))]).is_ok());
+        assert!(check(&[(5, Some(0.0))]).is_ok(), "rounded to nothing");
+        // Ten that sum to one, as they come out of ten roundings.
+        assert!(check(&[(5, Some(0.1 + 1e-9)); 10]).is_ok());
+
+        assert!(check(&[(20, Some(0.25)), (5, Some(0.5))]).is_err(), "out of order");
+        assert!(check(&[(20, Some(0.6)), (5, Some(0.6))]).is_err(), "more than all of it");
+        assert!(check(&[(20, Some(0.5)), (5, None)]).is_err(), "one without");
+        assert!(check(&[(20, None), (5, Some(0.5))]).is_err(), "one with");
+        for share in [-0.1, 1.1, f64::NAN, f64::INFINITY] {
+            assert!(check(&[(20, Some(share))]).is_err(), "{share}");
+        }
+        assert!(check(&[(101, Some(0.5))]).is_err(), "still raw draws, out of all of them");
+        assert!(check(&[(0, Some(0.5))]).is_err());
+    }
+
     #[test]
     fn impossible_move_scores_are_rejected() {
         assert!(check_moves(&[move_entry(74, 80.0)], None, "x").is_ok());
@@ -1167,6 +1283,7 @@ mod fixture_tests {
 
     const GAMES: &str = include_str!("testdata/fake_worker_games.json");
     const GAMES_CAPTURED: &str = include_str!("testdata/fake_worker_games_captured.json");
+    const GAMES_PLAY_CHOOSER: &str = include_str!("testdata/fake_worker_games_play_chooser.json");
     const GAME_PAIRS: &str = include_str!("testdata/fake_worker_game_pairs.json");
     const GAME_PAIRS_DIVERGENCE: &str =
         include_str!("testdata/fake_worker_game_pairs_divergence.json");
@@ -1277,6 +1394,31 @@ mod fixture_tests {
         players[0].use_inference = Some(false);
         assert!(check_analyses_against_players(&record.positions, &[&players[0], &players[1]], "x")
             .is_err());
+    }
+
+    /// U-FAKE-1b: a `games` submission of a PlayChooser player and a steering
+    /// simmer, both of whose inferences use temperatures: every leave of every
+    /// inference states its share.
+    ///
+    /// Emitted by `scripts/fake-worker-fixtures.sh`, which says how.
+    #[test]
+    fn the_fake_workers_play_chooser_submission_passes_validation() {
+        let assignment = include_str!("../../../contract-fixtures/assignment-games-play-chooser.json");
+        let record = games(json(GAMES_PLAY_CHOOSER), 2).unwrap();
+        let players = players(assignment, &["player1", "player2"]);
+        assert!(players[0].play_chooser.is_some() && players[0].num_plies == 0);
+        check_analyses_against_players(&record.positions, &[&players[0], &players[1]], "x").unwrap();
+        assert!(record.positions.iter().all(|p| p.analysis == Analysis::Sim));
+        for seat in [1, 2] {
+            let inferences: Vec<_> = record
+                .positions
+                .iter()
+                .filter(|p| p.player == Some(seat))
+                .filter_map(|p| p.inference.as_ref())
+                .collect();
+            assert!(!inferences.is_empty(), "player {seat} infers");
+            assert!(inferences.iter().all(|i| i.leaves.iter().all(|leave| leave.share.is_some())));
+        }
     }
 
     /// U-FAKE-2: a `game_pairs` submission, including the pentanomial

@@ -156,7 +156,7 @@ PLAYERS="SELECT unnest(ARRAY[player1_config_id, player2_config_id]) FROM job_gam
          UNION SELECT player_config_id FROM job_opening_rack_config WHERE job_id = '$job'
          UNION SELECT player_config_id FROM job_leave_config WHERE job_id = '$job'"
 INPUTS="SELECT letterdist_id FROM jobs WHERE id = '$job' UNION SELECT layout_id FROM jobs WHERE id = '$job'
-        UNION SELECT unnest(ARRAY[kwg_id, klv_id, winpct_id]) FROM player_configs WHERE id IN ($PLAYERS)"
+        UNION SELECT unnest(ARRAY[kwg_id, klv_id, winpct_id, pat_id, inftemp_id, pegadjust_id]) FROM player_configs WHERE id IN ($PLAYERS)"
 
 # What a deleted job needs back before its rows: what it names first, then the
 # job, then its config. For a purged job all of it is there, and nothing loads.

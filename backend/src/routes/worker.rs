@@ -1744,6 +1744,11 @@ mod contract_fixtures {
     const RESULT_LEAVE_GENERATION: &str =
         include_str!("../../../contract-fixtures/result-leave-generation.json");
 
+    /// Written by hand: a PlayChooser player with all three data tables
+    /// against a simmer that steers its inferences.
+    const PLAY_CHOOSER_ASSIGNMENT: &str =
+        include_str!("../../../contract-fixtures/assignment-games-play-chooser.json");
+
     const OPENING_RACK_CANDIDATES_ASSIGNMENT: &str =
         include_str!("../../../contract-fixtures/assignment-opening-rack-candidates.json");
 
@@ -1787,6 +1792,7 @@ mod contract_fixtures {
                 include_str!("../../../contract-fixtures/assignment-leave-generation.json"),
             ),
             ("game-pairs", GAME_PAIRS_ASSIGNMENT),
+            ("games-play-chooser", PLAY_CHOOSER_ASSIGNMENT),
             ("anon-uuid", ANON_UUID_ASSIGNMENT),
         ] {
             let value: Value = serde_json::from_str(fixture).unwrap();
@@ -1854,6 +1860,7 @@ mod contract_fixtures {
         for (name, fixture) in [
             ("games", include_str!("../../../contract-fixtures/assignment-games.json")),
             ("game-pairs", GAME_PAIRS_ASSIGNMENT),
+            ("games-play-chooser", PLAY_CHOOSER_ASSIGNMENT),
             (
                 "opening-rack",
                 include_str!("../../../contract-fixtures/assignment-opening-rack.json"),
@@ -1891,6 +1898,7 @@ mod contract_fixtures {
                 include_str!("../../../contract-fixtures/assignment-leave-generation.json"),
             ),
             ("game-pairs", GAME_PAIRS_ASSIGNMENT),
+            ("games-play-chooser", PLAY_CHOOSER_ASSIGNMENT),
             ("anon-uuid", ANON_UUID_ASSIGNMENT),
         ] {
             let value: Value = serde_json::from_str(fixture).unwrap();
@@ -1910,7 +1918,7 @@ mod contract_fixtures {
 
     /// C-14: every player in an assignment states `sim_finish`, `lamc` and
     /// `rlamc` -- set for a simmer, each search `{"enabled": false}` or on
-    /// with every setting, and null for a static player -- and a games or
+    /// with every setting, and null for a player with no plies -- and a games or
     /// pairs request `autoplay_static_bag`, no other request type one. The
     /// games fixture's simmer has all three on, a deeper RLAMC included, so
     /// every key MAGPIE 0.2.0 reads is in a fixture.
@@ -1943,6 +1951,7 @@ mod contract_fixtures {
             ("opening-rack-candidates", OPENING_RACK_CANDIDATES_ASSIGNMENT),
             ("leave-generation", include_str!("../../../contract-fixtures/assignment-leave-generation.json")),
             ("game-pairs", GAME_PAIRS_ASSIGNMENT),
+            ("games-play-chooser", PLAY_CHOOSER_ASSIGNMENT),
             ("anon-uuid", ANON_UUID_ASSIGNMENT),
         ] {
             let value: Value = serde_json::from_str(fixture).unwrap();
@@ -2001,6 +2010,7 @@ mod contract_fixtures {
             ("opening-rack-candidates", OPENING_RACK_CANDIDATES_ASSIGNMENT),
             ("leave-generation", include_str!("../../../contract-fixtures/assignment-leave-generation.json")),
             ("game-pairs", GAME_PAIRS_ASSIGNMENT),
+            ("games-play-chooser", PLAY_CHOOSER_ASSIGNMENT),
             ("anon-uuid", ANON_UUID_ASSIGNMENT),
         ] {
             let value: Value = serde_json::from_str(fixture).unwrap();
@@ -2029,6 +2039,71 @@ mod contract_fixtures {
                 "bytes": 1_305_489_072_i64, "sources": [],
             })
         );
+    }
+
+    /// C-16: a PlayChooser player states its book, whose bytes are not among
+    /// the files the job pins, a budget and what PlayChooser reads, and none
+    /// of what PlayChooser decides; a simmer states its steering when it is
+    /// on; and every table a player names is a pinned file of that role. The
+    /// floor is the build that reads all of it. No other fixture's player has
+    /// any of the five keys, so a request without them is what it was.
+    #[test]
+    fn a_play_chooser_assignment_states_its_budget_book_and_tables() {
+        let new_keys = ["play_chooser", "inference_steer", "pat", "inference_temperatures", "peg_adjust"];
+        let value: Value = serde_json::from_str(PLAY_CHOOSER_ASSIGNMENT).unwrap();
+        assert_eq!(value["min_magpie_version"], crate::play_chooser::MIN_MAGPIE_VERSION.to_string());
+        let request = &value["task_request"];
+        assert_eq!(request["threading_mode"], "igp");
+
+        let chooser = &request["player1"];
+        assert_eq!(chooser["play_chooser"], json!({ "book": "CSW24" }));
+        for key in ["movegens_per_move", "win_pct_model", "utility_w_winpct", "utility_w_spread",
+                    "utility_spread_scale", "inference_margin"] {
+            assert!(!chooser[key].is_null(), "{key}");
+        }
+        for key in ["num_plies", "endgame_plies", "peg_max_bag"] {
+            assert_eq!(chooser[key], 0, "{key}");
+        }
+        for key in ["max_iterations", "stopping_pct", "use_inference", "time_limit_secs",
+                    "min_play_iterations", "threshold", "sampling_rule", "sim_finish", "lamc", "rlamc",
+                    "opening_book"] {
+            assert!(chooser.get(key).is_some_and(Value::is_null), "{key}");
+        }
+        assert!(chooser.get("inference_steer").is_none());
+
+        let simmer = &request["player2"];
+        assert!(simmer.get("play_chooser").is_none());
+        assert_eq!(simmer["use_inference"], true);
+        assert_eq!(
+            simmer["inference_steer"],
+            json!({ "enabled": true, "racks": 500, "rollouts": 60, "max_bag": 20 })
+        );
+
+        let files = value["expected_data"]["files"].as_array().unwrap();
+        let pinned = |role: &str, name: &Value| {
+            files.iter().any(|f| f["role"] == role && f["name"] == *name && f["sources"][0].is_string())
+        };
+        for (key, role) in [("pat", "pat"), ("inference_temperatures", "inftemp"), ("peg_adjust", "pegadjust")] {
+            assert!(pinned(role, &chooser[key]), "{key}");
+        }
+        assert!(pinned("inftemp", &simmer["inference_temperatures"]));
+        assert!(pinned("winpct", &json!("winpct_english")));
+        assert!(files.iter().all(|f| f["role"] != crate::opening_book::ROLE), "the book is not pinned");
+
+        for fixture in [
+            include_str!("../../../contract-fixtures/assignment-games.json"),
+            include_str!("../../../contract-fixtures/assignment-opening-rack.json"),
+            OPENING_RACK_CANDIDATES_ASSIGNMENT,
+            include_str!("../../../contract-fixtures/assignment-leave-generation.json"),
+            GAME_PAIRS_ASSIGNMENT,
+            ANON_UUID_ASSIGNMENT,
+        ] {
+            let value: Value = serde_json::from_str(fixture).unwrap();
+            let request = value["task_request"].as_object().unwrap();
+            for (seat, player) in request.iter().filter(|(k, _)| k.starts_with("player")) {
+                assert!(new_keys.iter().all(|key| player.get(key).is_none()), "{seat}");
+            }
+        }
     }
 
     /// C-12: a decline at the time limit is a token and its reason alone.
@@ -2197,6 +2272,76 @@ mod contract_fixtures {
         assert!(inference.num_leaves >= inference.leaves.len() as i64);
         assert!(!inference.leaves.is_empty());
         assert!(later.moves.iter().all(|m| m.win_percentage.is_some() && !m.plies.is_empty()));
+    }
+
+    /// A games result as MAGPIE sends one for [`PLAY_CHOOSER_ASSIGNMENT`],
+    /// decoded, validated and checked against its players as a submission is,
+    /// with what a PlayChooser result is for: a position the player simulated,
+    /// and one whose inference weighed the leaves it states.
+    fn check_play_chooser_result(fixture: &str, what: &str) {
+        let (_, record) = submitted::<crate::jobs::game::GameHandler>(fixture, what);
+        let players = assigned_players(PLAY_CHOOSER_ASSIGNMENT, &["player1", "player2"]);
+        crate::jobs::plausibility::check_analyses_against_players(
+            &record.positions,
+            &[&players[0], &players[1]],
+            what,
+        )
+        .unwrap();
+        let (_, num_games) = assignment_games(PLAY_CHOOSER_ASSIGNMENT);
+        crate::jobs::plausibility::check_batch_size(
+            record.all_games.games,
+            crate::jobs::plausibility::games_dispatched(num_games, false),
+        )
+        .unwrap();
+        assert!(
+            record.positions.iter().any(|p| p.player == Some(1) && p.analysis == crate::jobs::handler::Analysis::Sim),
+            "{what}: PlayChooser simulated no captured position"
+        );
+        let mut inferences = record.positions.iter().filter_map(|p| p.inference.as_ref()).peekable();
+        assert!(inferences.peek().is_some(), "{what}: no position has an inference");
+        for inference in inferences {
+            assert!(
+                inference.leaves.iter().all(|leaf| leaf.share.is_some()),
+                "{what}: an inference with temperatures states every leave's share"
+            );
+        }
+    }
+
+    /// C-17: results from a PlayChooser player and a steered simmer.
+    #[test]
+    fn the_play_chooser_results_are_accepted_as_submissions() {
+        let plies = json!([{ "ply": 0, "bingo_percentage": 20.0, "average_score": 34.9 },
+                           { "ply": 1, "bingo_percentage": 10.0, "average_score": 36.4 }]);
+        let sim = |play: &str, score: i32, wins: f64| json!({
+            "move": play, "score": score, "equity": 52.063, "iterations": 40,
+            "win_percentage": wins, "blended_utility": wins / 100.0, "plies": plies,
+        });
+        let hand_made = json!({
+            "claim_token": "7a5e2c94-61d8-4b0f-a3c7-9e84d2f1b635",
+            "derived_skipped": [],
+            "movegens": 1_234_567,
+            "result": {
+                "all_games": { "games": 2, "wins": 1, "losses": 1, "ties": 0,
+                               "p1_score_mean": 402.5, "p1_score_sd": 41.7193,
+                               "p2_score_mean": 418.0, "p2_score_sd": 33.941125 },
+                "positions": [{
+                    "game_index": 0, "turn_number": 3, "player": 1, "rack": "BEGLSTX",
+                    "position": "15/15/15/15/15/15/15/6HUH6/4FAM1MURR3/15/15/15/15/15/15 AIORRVY/BEGLSTX 37/21 0",
+                    "analysis": "sim", "previous_move": "9I MURR", "previous_move_score": 19,
+                    "played_move": "10D LEX", "played_move_score": 56, "num_moves": 2,
+                    "inference": {
+                        "num_leaves": 212, "total_draws": 5310, "average_equity": 9.874,
+                        "leaves": [
+                            { "leave": "AEINT", "draws": 81, "equity": 14.902, "share": 0.31 },
+                            { "leave": "AEIOT", "draws": 96, "equity": 7.215, "share": 0.12 },
+                            { "leave": "AEIOV", "draws": 60, "equity": -1.338, "share": 0.0004 },
+                        ],
+                    },
+                    "moves": [sim("10D LEX", 56, 63.4), sim("10E EX", 55, 58.0)],
+                }],
+            },
+        });
+        check_play_chooser_result(&hand_made.to_string(), "a hand-made result");
     }
 
     /// C-4: a pairs result carries the pentanomial, and both of its
