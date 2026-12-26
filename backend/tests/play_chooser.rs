@@ -289,7 +289,7 @@ async fn a_simmer_steers_with_temperatures_and_a_budget_for_it() {
     }
 
     let winpct_french = db.input_data("winpct", "winpct_french").await;
-    let own_winpct = db.input_data("winpct", "mine").await;
+    let own_winpct = db.input_data("winpct", "winpct_mine").await;
     for (extra, expected) in [
         (json!({ "movegens_per_move": 2_639_999 }), vec!["inference_steer"]),
         (json!({ "inference_steer": { "enabled": true, "racks": 501 } }), vec!["inference_steer"]),
@@ -305,6 +305,11 @@ async fn a_simmer_steers_with_temperatures_and_a_budget_for_it() {
     }
     // Without PAT weights any win% model is allowed, as before.
     admin.created(with(&base, json!({ "name": "own-winpct", "winpct_id": own_winpct }))).await;
+    // But not a table of another kind that an import once filed as one.
+    let outcheck = db.input_data("winpct", "CSW24_outcheck").await;
+    let (status, refused) = admin.post("/api/admin/player-configs", with(&base, json!({ "winpct_id": outcheck }))).await;
+    assert_eq!((status, fields(&refused)), (StatusCode::BAD_REQUEST, vec!["winpct_id".to_string()]), "{refused}");
+    assert!(said(&refused).contains("CSW24_outcheck is not a win% model"), "{refused}");
 
     let still = statically("still", &files);
     for (extra, field) in [
@@ -430,6 +435,46 @@ async fn a_job_with_these_players_is_one_magpie_can_play() {
             assert_eq!(fields(&refused), ["player_config_id"], "{job_type}: {refused}");
             assert!(said(&refused).contains("only games and game-pairs jobs do"), "{job_type}: {refused}");
         }
+    }
+}
+
+/// A-ADMIN-39: a static opening that covers a game's first turn is refused with
+/// PlayChooser's opening book, which it would leave unused; one the full bag
+/// never reaches is not, nor is a book pinned for another kind of player.
+#[tokio::test]
+async fn a_static_opening_is_not_given_a_book_it_would_leave_unused() {
+    let db = TestDb::new().await;
+    let admin = Admin::new(&db).await;
+    let files = csw(&db).await;
+    // An English bag's 100 tiles, 86 of them left on the first turn.
+    sqlx::query("UPDATE input_data SET content = replace(convert_from(content, 'UTF8'), 'A,a,3,', 'A,a,90,')::bytea WHERE id = $1")
+        .bind(files.letterdist)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let chooses = admin.created(chooser("chooses", &files)).await;
+    let unbooked = admin.created(with(&chooser("unbooked", &files), json!({ "play_chooser": { "book": null } }))).await;
+    let booked = admin.created(with(&statically("booked", &files), json!({ "opening_book": true }))).await;
+    let plain = admin.created(statically("plain", &files)).await;
+
+    for (p1, p2, static_bag, allowed) in [
+        (&chooses, &plain, 20, false),
+        (&plain, &chooses, 85, false),
+        (&chooses, &plain, 86, true),
+        (&chooses, &plain, 0, true),
+        (&unbooked, &plain, 20, true),
+        (&booked, &plain, 20, true),
+    ] {
+        let case = format!("{} against {}, static until {static_bag}", p1["name"], p2["name"]);
+        let body = with(&games_between(&files, p1, p2), json!({ "autoplay_static_bag": static_bag }));
+        let (status, answer) = admin.post("/api/admin/jobs", body).await;
+        if allowed {
+            assert_eq!(status, StatusCode::CREATED, "{case}: {answer}");
+            continue;
+        }
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{case}: {answer}");
+        assert_eq!(fields(&answer), ["autoplay_static_bag"], "{case}: {answer}");
+        assert!(said(&answer).contains("chooses opens with PlayChooser's CSW24 opening book"), "{case}: {answer}");
     }
 }
 

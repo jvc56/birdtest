@@ -96,6 +96,30 @@ export interface NewerPlayer {
   pegadjust_id?: string | null;
 }
 
+/**
+ * Whether any of these players simulates by itself, the only kind a job's
+ * simulation cutoff is for: PlayChooser always simulates with none.
+ */
+export function usesSimCutoff(players: PlayerKind[]): boolean {
+  return players.some((p) => p.num_plies > 0 && !p.play_chooser);
+}
+
+/** The tiles in an English bag once both players have drawn their first racks. */
+const FIRST_TURN_BAG = 86;
+
+/**
+ * Why a job cannot give these players this static opening, or null when it
+ * can. The opening is played before PlayChooser is asked for a move, so one
+ * that covers the first turn leaves PlayChooser's book unused. The server
+ * counts the tiles of the job's own distribution.
+ */
+export function staticOpeningConflict(players: (NewerPlayer & { name: string })[], staticBag: number): string | null {
+  const player = staticBag > 0 && staticBag < FIRST_TURN_BAG && players.find((p) => p.play_chooser?.book);
+  return player
+    ? `${player.name} opens with PlayChooser's ${player.play_chooser!.book} opening book, which a static opening would leave unused: set this to 0, or choose a player without the book.`
+    : null;
+}
+
 /** What of a player needs MAGPIE 0.3.0, in the server's words; empty for none. */
 export function playChooserUses(p: NewerPlayer): string[] {
   const uses: string[] = [];

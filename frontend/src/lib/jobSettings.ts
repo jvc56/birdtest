@@ -6,7 +6,7 @@
  */
 import type { JobType } from '$lib/api';
 import { computeTime, jobTypeLabel, targetsText } from '$lib/format';
-import { STEER_NUMBERS, isStatic, type InferenceSteer, type PlayChooser } from '$lib/playChooser';
+import { STEER_NUMBERS, isStatic, usesSimCutoff, type InferenceSteer, type PlayChooser } from '$lib/playChooser';
 import {
   LAMC_FLAGS,
   LAMC_NUMBERS,
@@ -252,8 +252,9 @@ const setting = (id: string, label: string, value: string): JobSetting => ({ id,
  * whether it records positions, an opening-rack job's analyses per rack and
  * the agreement that settles a rack, a leave job's generations and each one's
  * target. Then the simulation cutoff, a games or pairs job's threading, the
- * test's minimum, batch sizes, the task time limit and the oldest MAGPIE. A leave job's lexicon and wordmap are its player's, and shown
- * with it; it has no sim cutoff row, since it never simulates.
+ * test's minimum, batch sizes, the task time limit and the oldest
+ * MAGPIE. A leave job's lexicon and wordmap are its player's, and shown with
+ * it; it has no sim cutoff row, since it never simulates.
  */
 export function jobSettings(c: JobConfig): JobSetting[] {
   const g = c.games;
@@ -301,7 +302,8 @@ export function jobSettings(c: JobConfig): JobSetting[] {
       setting('target_rack_counts', 'Target Per Rack', targetsText(l.target_rack_counts))
     );
   }
-  if (!l) rows.push(setting('sim_cutoff', 'Sim Cutoff', show(c.job.sim_cutoff)));
+  // Stored for every such job, and read only by a player that simulates by itself.
+  if (!l) rows.push(setting('sim_cutoff', 'Sim Cutoff', usesSimCutoff(c.players) ? show(c.job.sim_cutoff) : 'not used'));
   if (g) rows.push(setting('threading_mode', 'Threading', threadingText(g.threading_mode)));
   if (g) rows.push(setting('autoplay_static_bag', 'Static Opening', staticBagText(g.autoplay_static_bag)));
   if (g?.test_enabled) rows.push(setting('min_units', `Minimum ${units}`, show(g.min_units)));

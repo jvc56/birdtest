@@ -177,6 +177,15 @@ test('E-12c: anyone opens a random game and steps through it', async ({ browser 
   await expect(step('Go to end')).toBeDisabled();
   await step('Previous turn').click();
   await expect(turn).toHaveText(`Turn ${last - 1} of ${last}`);
+  // A button that has nowhere further to go keeps the keyboard's focus, and
+  // pressing it again does nothing.
+  await step('Next turn').focus();
+  for (let press = 0; press < 2; press++) {
+    await page.keyboard.press('Enter');
+    await expect(turn).toHaveText(`Turn ${last} of ${last}`);
+    await expect(step('Next turn')).toBeDisabled();
+    await expect(step('Next turn')).toBeFocused();
+  }
   await step('Go to start').click();
   await expect(turn).toHaveText(`Turn 1 of ${last}`);
   // An arrow in the rack box moves its cursor, not the game.

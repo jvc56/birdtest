@@ -1200,6 +1200,14 @@ async fn create_player_config(
         Some(id) => Some(require_role(&state.pool, id, "winpct").await?),
         None => None,
     };
+    // A file imported when anything in `strategy/` was filed as one. Players
+    // made with such a model before keep it.
+    if let Some(name) = winpct.as_ref().filter(|name| !crate::inputdata::is_winpct_name(name)) {
+        return Err(AppError::bad_request("player settings are invalid").with_field(
+            "winpct_id",
+            format!("{name} is not a win% model: MAGPIE names them winpct_<letter distribution>"),
+        ));
+    }
     for (table, id) in body.tables() {
         if let Some(id) = id {
             require_role(&state.pool, id, table.role).await?;
@@ -2063,9 +2071,16 @@ async fn create_job(
             }
             _ => (false, "igp"),
         };
+        let tiles: u32 = distribution.tiles.iter().map(|t| t.count).sum();
+        let game = PairingGame {
+            threading_mode,
+            letterdist_name: &letterdist_name,
+            static_bag: body.autoplay_static_bag.unwrap_or(crate::magpie_defaults::AUTOPLAY_STATIC_BAG),
+            first_turn_bag: tiles as i32 - 2 * RACK_SIZE as i32,
+        };
         for plan in &planned {
             if let Some(pair) = plan.pair {
-                validate_pairing(&mut conn, pair, capture, threading_mode, &letterdist_name)
+                validate_pairing(&mut conn, pair, capture, game)
                     .await
                     .map_err(|e| plan.qualify(e))?;
             }
@@ -2967,12 +2982,15 @@ async fn refuse_games_only_player(conn: &mut sqlx::PgConnection, player_config_i
 /// - One file of PAT weights is prepared for one lexicon at a time.
 /// - The utility correction PAT weights need is read from the win% table of the
 ///   job's own letter distribution, whatever the player names.
+/// - A static opening is played before PlayChooser is asked, so one that covers
+///   the first turn leaves PlayChooser's book unused, and the job would show a
+///   book no game opens with. (A pinned book is played first, and is used.)
 async fn data_table_job_problem(
     conn: &mut sqlx::PgConnection,
     (player1, player2): (Uuid, Uuid),
-    threading_mode: &str,
-    letterdist_name: &str,
+    game: PairingGame<'_>,
 ) -> AppResult<()> {
+    let PairingGame { threading_mode, letterdist_name, .. } = game;
     #[derive(sqlx::FromRow)]
     struct Row {
         name: String,
@@ -3006,6 +3024,20 @@ async fn data_table_job_problem(
                 player.name
             ),
         ));
+    }
+    if game.static_bag > 0 && game.static_bag < game.first_turn_bag {
+        if let Some((player, book)) =
+            players.iter().filter(|p| p.chooses).find_map(|p| p.book.as_ref().map(|book| (p, book)))
+        {
+            return Err(invalid().with_field(
+                "autoplay_static_bag",
+                format!(
+                    "{} opens with PlayChooser's {book} opening book, which a static opening would \
+                     leave unused: set this to 0, or choose a player without the book",
+                    player.name
+                ),
+            ));
+        }
     }
     let table = format!("winpct_{letterdist_name}");
     if let Some(player) = players.iter().find(|p| p.pat_id.is_some() && p.winpct.as_deref() != Some(&table)) {
@@ -3222,6 +3254,18 @@ async fn validate_player_compatibility(
     crate::compat::validate_job_files(&files, letterdist_name)
 }
 
+/// What of a games or pairs job its pairings are checked against.
+#[derive(Clone, Copy)]
+struct PairingGame<'a> {
+    threading_mode: &'a str,
+    letterdist_name: &'a str,
+    /// The job's `autoplay_static_bag`, 0 for no static opening.
+    static_bag: i32,
+    /// The tiles in the bag on a game's first turn, both racks drawn. A static
+    /// opening is played while the bag holds more than `static_bag`.
+    first_turn_bag: i32,
+}
+
 /// What a games or pairs job's two players must agree on, checked for one
 /// pairing: the win% model, the files MAGPIE loads by name, what
 /// [`data_table_job_problem`] says, and with capture on, what a captured
@@ -3231,17 +3275,16 @@ async fn validate_pairing(
     conn: &mut sqlx::PgConnection,
     (player1, player2): (Uuid, Uuid),
     capture_positions: bool,
-    threading_mode: &str,
-    letterdist_name: &str,
+    game: PairingGame<'_>,
 ) -> AppResult<()> {
     validate_shared_player_options(&mut *conn, player1, player2).await?;
     validate_player_compatibility(
         &mut *conn,
         &[("player1", player1), ("player2", player2)],
-        letterdist_name,
+        game.letterdist_name,
     )
     .await?;
-    data_table_job_problem(&mut *conn, (player1, player2), threading_mode, letterdist_name).await?;
+    data_table_job_problem(&mut *conn, (player1, player2), game).await?;
     if capture_positions {
         validate_capture_play_cap(&mut *conn, player1, player2).await?;
     }

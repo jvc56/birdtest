@@ -133,6 +133,15 @@ describe('F-SET-1 job settings', () => {
     expect(labels(jobSettings(opening))).not.toContain('Threading');
   });
 
+  it('says a sim cutoff is not used where no player simulates by itself', () => {
+    const value = (players: PlayerSettings[]) => byLabel(jobSettings({ ...config, players }), 'Sim Cutoff').value;
+    const chooser: PlayerSettings = { ...staticPlayer, name: 'chooser', play_chooser: { book: null } };
+    expect(value([staticPlayer, simPlayer])).toBe('0');
+    expect(value([chooser, simPlayer])).toBe('0');
+    expect(value([chooser, staticPlayer])).toBe('not used');
+    expect(value([staticPlayer])).toBe('not used');
+  });
+
   it('shows a job without a test its target, and none of the test it does not run', () => {
     const rows = jobSettings({ ...config, games: { ...config.games!, test_enabled: false } });
     expect(byLabel(rows, 'Pairs To Play').value).toBe((5000).toLocaleString());

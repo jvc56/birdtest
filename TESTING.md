@@ -69,9 +69,9 @@ at tier 5 names a symptom.
 | Tier | Tests | Where |
 |---|---|---|
 | 1 Unit | 281 | `#[cfg(test)]` in `jobs::plausibility` (33), `stats::bradley_terry` (31), `inputdata` (30), `routes::admin` (18), `jobs::racks` (17), `error` (9), `stats::match_test` (9), `config` (8), `email` (8), `jobs::handler` (8), `extract` (7), `stats::outcomes` (7), `archive` (6), `auth::api_key` (6), `jobs::opening_rack` (6), `backups` (5), `clientip` (5), `magpie` (5), `sse` (5), `auth::session` (4), `play_chooser` (4), `rollout_search` (4), `routes::public` (4), `version` (4), `auth::csrf` (3), `compat` (3), `jobs::game_pair` (3), `models::job` (3), `ratings` (3), `watchdog` (3), `artifacts` (2), `derived` (2), `jobs::dispatch` (2), `jobs::game` (2), `opening_book` (2), `ratelimit` (2), `routes::auth` (2), `board` (1), `exports` (1), `jobs` (1), `jobs::leave_gen` (1), `routes` (1), `routes::worker` (1) |
-| 1F Frontend unit | 300 | Vitest, `frontend/src/lib/`: `format.test.ts` (51), `jobSettings.test.ts` (21), `cgp.test.ts` (21), `api.test.ts` (18), `auth.test.ts` (17), `sse.test.ts` (12), `consensus.test.ts` (12), `jobProgress.test.ts` (11), `playChooser.test.ts` (10), `importWatch.test.ts` (10), `matchTest.test.ts` (9), `accountRules.test.ts` (9), `ratingPool.test.ts` (8), `poller.test.ts` (7), `savedGame.test.ts` (6), `nginxConfig.test.ts` (6), `moveList.test.ts` (6), `roundRobin.test.ts` (5), `movegens.test.ts` (5), `matchScore.test.ts` (4), `contributeDocs.test.ts` (4), `status.test.ts` (3), `rolloutSearch.test.ts` (3), `allocation.test.ts` (3), `components/PlayerSettingsTable.test.ts` (5), and `charts/`: `ratingDotPlot.test.ts` (22), `residuals.test.ts` (5), `pentanomial.test.ts` (5), `labels.test.ts` (2) |
+| 1F Frontend unit | 304 | Vitest, `frontend/src/lib/`: `format.test.ts` (51), `jobSettings.test.ts` (22), `cgp.test.ts` (21), `api.test.ts` (18), `auth.test.ts` (17), `sse.test.ts` (12), `consensus.test.ts` (12), `jobProgress.test.ts` (11), `playChooser.test.ts` (12), `importWatch.test.ts` (10), `matchTest.test.ts` (9), `accountRules.test.ts` (9), `ratingPool.test.ts` (8), `poller.test.ts` (7), `savedGame.test.ts` (7), `nginxConfig.test.ts` (6), `moveList.test.ts` (6), `roundRobin.test.ts` (5), `movegens.test.ts` (5), `matchScore.test.ts` (4), `contributeDocs.test.ts` (4), `status.test.ts` (3), `rolloutSearch.test.ts` (3), `allocation.test.ts` (3), `components/PlayerSettingsTable.test.ts` (5), and `charts/`: `ratingDotPlot.test.ts` (22), `residuals.test.ts` (5), `pentanomial.test.ts` (5), `labels.test.ts` (2) |
 | 2 Integration | 204 | `backend/tests/`: `leave_gen.rs` (34), `ratings.rs` (34), `scheduler.rs` (20), `jobs.rs` (22), `stats.rs` (21), `input_data.rs` (15), `derived.rs` (9), `leave_generation.rs` (8), `exports.rs` (16), `submissions.rs` (6), `archive.rs` (10), `artifacts.rs` (6), `audit.rs` (3) |
-| 3 API | 285 | `backend/tests/`: `worker_api.rs` (55), `admin_api.rs` (60), `auth_routes.rs` (28), `worker_routes.rs` (33), `boundaries.rs` (18), `public_api.rs` (29), `admin_routes.rs` (20), `authz.rs` (7), `account.rs` (10), `auth_api.rs` (5), `finish.rs` (9), `fake_worker.rs` (1), `play_chooser.rs` (10) |
+| 3 API | 286 | `backend/tests/`: `worker_api.rs` (55), `admin_api.rs` (60), `auth_routes.rs` (28), `worker_routes.rs` (33), `boundaries.rs` (18), `public_api.rs` (29), `admin_routes.rs` (20), `authz.rs` (7), `account.rs` (10), `auth_api.rs` (5), `finish.rs` (9), `fake_worker.rs` (1), `play_chooser.rs` (11) |
 | 4 Contract | 23 | `routes::worker::contract_fixtures`, over 22 fixtures; MAGPIE checks its half in `test/contribute_test.c` |
 | 5 End-to-end | 26 | Playwright journeys `E-1`..`E-19` (`E-12` in four tests, `E-11` in three, `E-10` and `E-18` in two each) in `e2e/tests/*.spec.ts`, plus the `admin.setup.ts` sign-in they share; run by `e2e/run.sh` |
 | 6 MAGPIE smoke | 20 cases + 14 | `scripts/e2e_magpie.py`'s cases `M-1`..`M-7`, `M-9`..`M-21` against a real `magpie contribute` (natively via `scripts/e2e_magpie_native.sh`, or the nightly compose job); and 14 opt-in `#[ignore]` Rust tests that run the server's own MAGPIE (`MAGPIE_BIN`): `magpie_smoke.rs` (4), `magpie_leave.rs` (7), `magpie_routes.rs` (3) |
@@ -79,7 +79,7 @@ at tier 5 names a symptom.
 The tier-2/3 split is by the ids a file proves; many tier-2 files also drive
 the router to reach a state, and several tier-3 files read the database
 directly to assert one. With the tier-6 tests selected, `cargo nextest run
---run-ignored all` runs 807 backend tests (the per-tier counts above are
+--run-ignored all` runs 808 backend tests (the per-tier counts above are
 from `cargo nextest list --run-ignored all` and `vitest`, after the thirty-third
 audit's fourth pass).
 
@@ -992,7 +992,7 @@ Each entry's tests are the `describe` block named for its id.
   Position Recorder as yes, no or "yes (first divergences)"; an
   opening-rack job's minimum and maximum analyses per rack and its consensus
   share, "—" at a maximum of 1; a leave job's generations and each one's
-  target; then sim cutoff, a games or pairs job's Static Opening, "no" or
+  target; then sim cutoff, "not used" where no player simulates by itself, a games or pairs job's Static Opening, "no" or
   "until bag ≤ 10", its Threading, "Intra-game parallelism (all threads on one game)"
   or "Per-game parallelism (one game per thread)", the test's minimum, batch
   sizes, the oldest MAGPIE); a job without a test shows none of the test's settings but its
@@ -1249,6 +1249,9 @@ Each entry's tests are the `describe` block named for its id.
   `playChooser.test.ts`.)*
 - `F-PC-4` The budget the form asks for steering is the server's. *(Covered:
   `playChooser.test.ts`.)*
+- `F-PC-6` A static opening that covers the first turn conflicts with a
+  PlayChooser player's opening book and no other, and the sim cutoff is read
+  only by a player that simulates by itself. *(Covered: `playChooser.test.ts`.)*
 
 ### `F-GAME-*` — `lib/savedGame.ts`
 
@@ -1258,8 +1261,8 @@ Each entry's tests are the `describe` block named for its id.
   many is shown -- without the total until the game has been fetched.
   *(Covered: `savedGame.test.ts`.)*
 - `F-GAME-2` The left and right arrow keys step back and on, but not with a
-  modifier, once something else has handled the key, or in a field where they
-  move a cursor. *(Covered: `savedGame.test.ts`.)*
+  modifier, once something else has handled the key, in a field where they
+  move a cursor, or in a table they scroll sideways. *(Covered: `savedGame.test.ts`.)*
 
 ### `F-MOVES-*` — `lib/moveList.ts`
 
@@ -3805,13 +3808,20 @@ below.
   temperatures and, where the player has a budget, four times what steering can
   take; temperatures need inference; PAT weights need the win% model of the
   lexicon's letter distribution. A static player has none of it, and a simmer
-  that says nothing has it all off. *(Covered:
+  that says nothing has it all off. The win% model is one by MAGPIE's naming,
+  `winpct*`: another table that an old import filed as one is refused. *(Covered:
   `play_chooser::a_simmer_steers_with_temperatures_and_a_budget_for_it`.)*
 - `A-ADMIN-38` **A job plays these players only as MAGPIE can**: on a floor of
   0.3.0 or later, at its creation and when its floor changes; PlayChooser with
   `igp`; one opening book, and PAT weights that suit both lexicons and the
   job's letter distribution; and in games and pairs jobs alone. *(Covered:
   `play_chooser::a_job_with_these_players_is_one_magpie_can_play`.)*
+- `A-ADMIN-39` **A static opening that covers a game's first turn is refused with
+  PlayChooser's opening book**, which it would leave unused. One the full bag
+  never reaches is not, nor one beside a book pinned for another kind of
+  player, which MAGPIE plays from first. *(Covered:
+  `play_chooser::a_static_opening_is_not_given_a_book_it_would_leave_unused`;
+  the form's message by `playChooser.test.ts`, `F-PC-6`.)*
 
 ### `A-RATE-*` — `routes/ratings.rs`
 
@@ -4512,7 +4522,8 @@ admin in once and the admin journeys reuse its storage state.
   (with **Next match** and **Previous match** when there are more); a rack
   nothing has is said to be. `E-12c`: **Random game** opens one at turn 1 of
   its 18 to 26, and the four buttons under the search and the arrow keys step
-  through it on that one request, each end's buttons disabled there; from a
+  through it on that one request, each end's buttons disabled there without
+  losing the keyboard's focus; from a
   random position the first step fetches its game; an arrow in the rack box
   moves the cursor. `E-12b`: at phone width the board fits the screen, nothing
   scrolls sideways, and the rack tiles stay square. `E-12d`: a rack that only the

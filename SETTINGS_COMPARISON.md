@@ -513,7 +513,7 @@ the same names.
 | 11 | Reanalyse Top Moves ("—" at a maximum of 1) | opening racks | `reissue_top_moves` | the request's `candidates` (MAGPIE 0.1.5) |
 | 12 | Generations | leave | `cardinality(target_rack_counts)` | `leavegen` |
 | 13 | Target Per Rack | leave | `target_rack_counts` | `leavegen` targets |
-| 14 | Sim Cutoff | games, pairs, opening racks | `jobs.sim_cutoff` | `cutoff` |
+| 14 | Sim Cutoff ("not used" where no player simulates by itself: PlayChooser reads none) | games, pairs, opening racks | `jobs.sim_cutoff` | `cutoff` |
 | 14a | Static Opening ("no", or "until bag ≤ 10") | games, pairs | `autoplay_static_bag` | `apstaticbag` (MAGPIE 0.2.0) |
 | 15 | Minimum Games / Minimum Pairs | games, pairs with the test on | `min_games` / `min_pairs` | n/a |
 | 16 | Games Per Task / Pairs Per Task | games, pairs, leave | `games_per_batch` / `pairs_per_batch` / `num_iterations` | `autoplay <num_games>`; leave: game cap per task |

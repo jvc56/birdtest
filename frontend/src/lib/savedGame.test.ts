@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SavedGames, SavedPosition } from './api';
 import { holds, placeIn, stepForKey, stepFrom, turnAt } from './savedGame';
 
@@ -58,4 +58,17 @@ describe('F-GAME-2 arrow keys', () => {
     for (const tagName of ['INPUT', 'TEXTAREA', 'SELECT']) expect(key('ArrowLeft', { target: { tagName } })).toBeNull();
     expect(key('ArrowLeft', { target: { tagName: 'DIV', isContentEditable: true } })).toBeNull();
   });
+  it('are left alone in what they scroll sideways', () => {
+    vi.stubGlobal('getComputedStyle', (e: { overflowX: string }) => e);
+    const inside = (overflowX: string, scrollWidth: number) => ({
+      tagName: 'TD', scrollWidth: 40, clientWidth: 40,
+      parentElement: { tagName: 'DIV', overflowX, scrollWidth, clientWidth: 300 }
+    });
+    for (const overflowX of ['auto', 'scroll']) expect(key('ArrowRight', { target: inside(overflowX, 500) })).toBeNull();
+    // One that fits has nothing to scroll, and a clipped one does not.
+    expect(key('ArrowRight', { target: inside('auto', 300) })).toBe('next');
+    expect(key('ArrowRight', { target: inside('hidden', 500) })).toBe('next');
+    expect(key('ArrowLeft', { target: inside('auto', 500).parentElement })).toBeNull();
+  });
+  afterEach(() => vi.unstubAllGlobals());
 });

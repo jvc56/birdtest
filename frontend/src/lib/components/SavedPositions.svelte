@@ -126,7 +126,8 @@
   /** Shows another turn of the game on screen, fetching the game the first time. */
   function step(to: Step) {
     const from = current;
-    if (!from || busy) return;
+    if (!from || !place || busy) return;
+    if (to === 'start' || to === 'previous' ? place.atStart : place.atEnd) return;
     const go = (loadedGame: SavedGames) => {
       // The game on screen when the answer comes: a pair's toggle works meanwhile.
       const next = current && stepFrom(loadedGame, current, to, paired);
@@ -284,19 +285,22 @@
   {/if}
 
   {#if steps && current && place}
+    <!-- Not `disabled`, which takes the keyboard's focus off a button: one that
+         goes to the end, or waits for the game, would lose the reader's place.
+         `step` does nothing while busy or past either end. -->
     <div class="flex items-center gap-2" role="group" aria-label="Step through the game" data-testid="game-steps">
       <button
         class="btn-secondary px-3"
         aria-label="Go to start"
         title="Go to start"
-        disabled={busy || place.atStart}
+        aria-disabled={busy || place.atStart}
         on:click={() => step('start')}>⏮︎</button
       >
       <button
         class="btn-secondary px-3"
         aria-label="Previous turn"
         title="Previous turn (left arrow)"
-        disabled={busy || place.atStart}
+        aria-disabled={busy || place.atStart}
         on:click={() => step('previous')}>◀︎</button
       >
       <!-- Wide enough for "Turn 24 of 26", so the buttons stay put as it changes. -->
@@ -307,14 +311,14 @@
         class="btn-secondary px-3"
         aria-label="Next turn"
         title="Next turn (right arrow)"
-        disabled={busy || place.atEnd}
+        aria-disabled={busy || place.atEnd}
         on:click={() => step('next')}>▶︎</button
       >
       <button
         class="btn-secondary px-3"
         aria-label="Go to end"
         title="Go to end"
-        disabled={busy || place.atEnd}
+        aria-disabled={busy || place.atEnd}
         on:click={() => step('end')}>⏭︎</button
       >
     </div>

@@ -8,8 +8,10 @@ import {
   neededMagpie,
   playChooserUses,
   playerKind,
+  staticOpeningConflict,
   steerLeastBudget,
-  tablesFor
+  tablesFor,
+  usesSimCutoff
 } from './playChooser';
 
 const none = { sim_finish: null, lamc: null, rlamc: null };
@@ -113,5 +115,23 @@ describe('F-PC-4 the budget steering needs', () => {
   it("is the server's: four times what it can take", () => {
     expect(steerLeastBudget(null, null)).toBe(2_640_000);
     expect(steerLeastBudget(8, 1)).toBe(704);
+  });
+});
+
+describe('F-PC-6 what of a job PlayChooser does without', () => {
+  const booked = { ...chooser, play_chooser: { book: 'CSW24' } };
+  it('is its opening book, with a static opening that covers the first turn', () => {
+    const plain = { ...none, name: 'plain' };
+    expect(staticOpeningConflict([plain, booked], 20)).toContain("chooser opens with PlayChooser's CSW24 opening book");
+    expect(staticOpeningConflict([booked, plain], 85)).not.toBeNull();
+    // From the bag of an English first turn up there is no static opening.
+    for (const bag of [0, 86]) expect(staticOpeningConflict([booked], bag)).toBeNull();
+    expect(staticOpeningConflict([chooser, plain], 20)).toBeNull();
+  });
+  it("is the sim cutoff, which only a player simulating by itself reads", () => {
+    const [stands, sims, chooses] = [{ num_plies: 0 }, { num_plies: 2 }, { num_plies: 0, play_chooser: { book: null } }];
+    expect(usesSimCutoff([stands, sims])).toBe(true);
+    expect(usesSimCutoff([chooses, sims])).toBe(true);
+    expect(usesSimCutoff([chooses, stands])).toBe(false);
   });
 });

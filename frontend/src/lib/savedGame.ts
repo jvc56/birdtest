@@ -59,10 +59,21 @@ export function stepFrom(loaded: SavedGames, from: SavedPosition, step: Step, pa
   return turnAt(loaded, from.game_index, to, paired);
 }
 
+/** Whether an element, or one it is in, is wider inside than out and scrolls: an arrow key moves it. */
+function scrollsSideways(target: Partial<HTMLElement> | null): boolean {
+  for (let e = target; e; e = e.parentElement ?? null) {
+    if ((e.scrollWidth ?? 0) > (e.clientWidth ?? 0) && /^(auto|scroll)$/.test(getComputedStyle(e as Element).overflowX)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * The step an arrow key takes, or null when the key is not the page's to
  * take: one with a modifier (the browser's own back and forward), or typed
- * where it moves a cursor or a choice.
+ * where it moves a cursor or a choice, or scrolls a table too wide for the
+ * screen.
  */
 export function stepForKey(
   e: Pick<KeyboardEvent, 'key' | 'altKey' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'defaultPrevented' | 'target'>
@@ -70,5 +81,6 @@ export function stepForKey(
   if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return null;
   const target = e.target as Partial<HTMLElement> | null;
   if (/^(INPUT|TEXTAREA|SELECT)$/.test(target?.tagName ?? '') || target?.isContentEditable) return null;
-  return e.key === 'ArrowLeft' ? 'previous' : e.key === 'ArrowRight' ? 'next' : null;
+  const step = e.key === 'ArrowLeft' ? 'previous' : e.key === 'ArrowRight' ? 'next' : null;
+  return step && !scrollsSideways(target) ? step : null;
 }

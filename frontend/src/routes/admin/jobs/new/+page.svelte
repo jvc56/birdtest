@@ -24,6 +24,7 @@
     moveFloor,
     neededMagpie,
     playerKind,
+    staticOpeningConflict,
     type RaisedFloor
   } from '$lib/playChooser';
 
@@ -184,6 +185,7 @@
     chooser && threadingMode === 'pgp'
       ? `${chooser.name} plays with PlayChooser, which needs intra-game parallelism.`
       : null;
+  $: staticOpeningProblem = roundRobin ? staticOpeningConflict(players, autoplayStaticBag || 0) : null;
   $: confidenceProblem =
     (jobType === 'games' || jobType === 'game_pairs') && testEnabled
       ? checkConfidence(confidencePct)
@@ -324,6 +326,11 @@
     }
     if (threadingProblem) {
       error = `Threading: ${threadingProblem}`;
+      fromSubmit = true;
+      return;
+    }
+    if (staticOpeningProblem) {
+      error = `Static opening: ${staticOpeningProblem}`;
       fromSubmit = true;
       return;
     }
@@ -480,7 +487,8 @@
         <input id="cutoff" type="number" min="0" max="100" step="any" required class="input" bind:value={simCutoff} />
         <p class="mt-1 text-xs text-muted-foreground">
           How close to 0% or 100% two plays' win percentages must be for a simulation to treat
-          them as equal and rank them by equity instead.
+          them as equal and rank them by equity instead.{#if chooser}{' '}PlayChooser players don't use
+            this.{/if}
         </p>
       </div>
     {/if}
@@ -754,6 +762,7 @@
         late position before the players' own choices matter. 0 is never. Above 0 the job needs
         MAGPIE {ROLLOUT_MIN_MAGPIE} or later.
       </p>
+      {#if staticOpeningProblem}<p class="field-error">{staticOpeningProblem}</p>{/if}
     </div>
   {:else}
     {#if leaveConflict}

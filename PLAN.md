@@ -1911,7 +1911,7 @@ not at dispatch, and never by the client.
 |---|---|---|---|
 | `kwg` | **each player**, independently (`-l1` / `-l2`) | `lexica/<name>.kwg` | per-player lexicons are first-class; `PlayerSpec.lexicon` only fell back to a shared one because birdtest sent one |
 | `klv` | each player (`-k1` / `-k2`) | `lexica/<name>.klv2` | `get_default_klv_name(lex) = lex` — the old default was a duplicate of the lexicon name |
-| `winpct` | each player, **only if it simulates** or is a PlayChooser player | `strategy/<name>.csv` | `DEFAULT_WIN_PCT_PREFIX "winpct_"` + the letter distribution (`winpct_english`), checked to cover the distribution's bag; loaded lazily by `config_load_win_pcts`. The dev and tier-6 seeds pick `winpct_<distribution>`, falling back to a pre-20260925 `winpct` |
+| `winpct` | each player, **only if it simulates** or is a PlayChooser player | `strategy/<name>.csv` | `DEFAULT_WIN_PCT_PREFIX "winpct_"` + the letter distribution (`winpct_english`), checked to cover the distribution's bag; loaded lazily by `config_load_win_pcts`. The dev and tier-6 seeds pick `winpct_<distribution>`, falling back to a pre-20260925 `winpct`. Only a `winpct*.csv` is imported as one, and a player may name no other: any other table MAGPIE adds there is skipped, as `<lexicon>_outcheck.csv` is, the weights of a check it no longer has |
 | `pat` | each simming or PlayChooser player that names one | `strategy/<name>.pat` (`CSW24`; `CSW24_super21` for the 21 board) | loaded only when the task names it. Read with the win% model of the letter distribution, which must be `winpct_<distribution>` |
 | `inftemp` | the same, if it infers | `strategy/<name>.csv` (`CSW24_inftemp`, named for the leaves) | the same |
 | `pegadjust` | the same | `strategy/<name>.csv` (`CSW24_pegadjust`, named for the lexicon) | the same |
@@ -3778,7 +3778,11 @@ A simulated position whose player inferred first also carries `inference`
 ```
 
 `leaves` is at most ten, most drawn first, each the tiles the opponent kept,
-written in the job's letter distribution. MAGPIE keeps a list of them only
+written in the job's letter distribution. After an exchange each leave is
+listed and counted once, whatever racks it may have been kept from; a MAGPIE
+before 0.3.0 repeated it for each, with an equity of 0. An inference cut short
+by the player's movegen budget is left out, since it saw only the leaves that
+come first in the alphabet. MAGPIE keeps a list of them only
 when asked to, so autoplay raises each seat's inference `leave_list_capacity`
 to ten (`AUTOPLAY_CAPTURED_INFERENCE_LEAVES`) when it captures positions, and
 leaves it at none otherwise. The server refuses (`plausibility::check_inference`)
@@ -4480,7 +4484,7 @@ a new MAGPIE setting has a table it visibly is not in.
 | Movegen margin (`-mmargin`) | Yes, for an opening-rack static analysis with an `equity` recorder; games, game pairs and leave generation never read it — autoplay generates with margin 0 | Required per player; reset before every task, and applied only by the opening-rack executor, from its one player |
 | Multi-threading mode (`-mtmode`) | For a simmer: `igp` gives one game's simulation every thread, which makes an iteration-bounded simulation reproducible; `pgp` plays games in parallel | The job's `threading_mode` (`igp` by default, or `pgp`), stated on every games and pairs request. Opening-rack and leave requests state none |
 | Rollout finish (`-sfinish*`), LAMC (`-lamc*`), RLAMC (`-rlamc*`) | For a simmer | `sim_finish`, `lamc` and `rlamc`, null for a static player and stated in full by every simmer; MAGPIE 0.2.0 and later |
-| Static opening (`-apstaticbag`) | Yes: until the bag holds that many tiles or fewer, both players play the top static-equity play | The job's `autoplay_static_bag` (0, never, by default; at most 100), stated on every games and pairs request. Opening-rack and leave requests state none |
+| Static opening (`-apstaticbag`) | Yes: until the bag holds that many tiles or fewer, both players play the top static-equity play | The job's `autoplay_static_bag` (0, never, by default; at most 100), stated on every games and pairs request. Opening-rack and leave requests state none. It comes before PlayChooser, so a job whose static opening covers the first turn is refused with a player that has PlayChooser's opening book, which would never be used |
 | Small plays (`-sp`), heat map | Yes / no | No request field; reset before every task |
 | Seed (`-seed`) | Yes | Required on every request: a games batch steps from it, rack `i` is analysed from `seed + i`, a leave task plays from it |
 | Game pairs (`-gp`) | Yes | From the request for games; a leave task does not reset it and does not need to — `autoplay_leave_gen` never creates a second game runner and forces the divergent report off |
@@ -5990,7 +5994,9 @@ the body omits them:
 A job's run-wide MAGPIE settings, `bingo_bonus` and `sim_cutoff`, are optional
 fields of the body: what the body leaves out is written onto the job from
 MAGPIE's defaults at creation, and either way the value is stated on every
-request, for the reason player configs state theirs. Both change results.
+request, for the reason player configs state theirs. Both change results,
+`sim_cutoff` only those of a player that simulates by itself: PlayChooser always
+simulates with none.
 `bingo_bonus` must be between 0 and 500 (the column's CHECK): a negative bonus is
 a typo, not a variant anyone plays, and the plausibility rules' score bounds are
 absolute and assume an ordinary bonus -- real variants use 0 to 50 -- so a bonus

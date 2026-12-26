@@ -131,7 +131,10 @@ fn classify(entry_path: &str) -> Option<(String, String, String)> {
         "strategy" if basename.ends_with(".pat") => ("pat", ".pat"),
         "strategy" if basename.ends_with("_inftemp.csv") => ("inftemp", ".csv"),
         "strategy" if basename.ends_with("_pegadjust.csv") => ("pegadjust", ".csv"),
-        "strategy" if basename.ends_with(".csv") => ("winpct", ".csv"),
+        // Any other table there is skipped, like the `_outcheck.csv` weights of
+        // a check MAGPIE no longer has: filed as a win% model, one could be
+        // given to a player, and MAGPIE would fail every task of its jobs.
+        "strategy" if is_winpct_name(basename) && basename.ends_with(".csv") => ("winpct", ".csv"),
         _ => return None,
     };
     let name = basename.strip_suffix(suffix)?.to_string();
@@ -147,6 +150,13 @@ fn classify(entry_path: &str) -> Option<(String, String, String)> {
         return None;
     }
     Some((format!("{dir}/{basename}"), role.to_string(), name))
+}
+
+/// Whether a file in `strategy/` is a win% model, by how MAGPIE-DATA names
+/// them: `winpct`, `winpct_english`. Until 2026-12 every table there that was
+/// not another kind was filed as one, so a row of the role may not be.
+pub fn is_winpct_name(name: &str) -> bool {
+    name.starts_with("winpct")
 }
 
 /// Roles whose bytes are stored on the row, because the server reads them
@@ -1285,6 +1295,9 @@ mod tests {
         assert_eq!(classify("data/lexica/NWL23.wmp"), None);
         assert_eq!(classify("testdata/lexica/NWL23.kwg"), None);
         assert_eq!(classify("data/lexica/nested/NWL23.kwg"), None);
+        // A table of a kind birdtest does not know is not a win% model.
+        assert_eq!(classify("data/strategy/CSW24_outcheck.csv"), None);
+        assert_eq!(classify("data/strategy/CSW24_winpct.csv"), None);
     }
 
     /// The server builds a reference wordmap from a lexicon, and serves a

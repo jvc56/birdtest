@@ -179,7 +179,9 @@
 
   $: lexica = files.filter((f) => f.role === 'kwg');
   $: leaves = files.filter((f) => f.role === 'klv');
-  $: winpcts = files.filter((f) => f.role === 'winpct');
+  // A table of another kind was filed as a win% model until 2026-12; the server
+  // refuses one, and MAGPIE cannot read it as one.
+  $: winpcts = files.filter((f) => f.role === 'winpct' && f.name.startsWith('winpct'));
   // The tables fitted on the 21 by 21 board are named so; every job plays on 15.
   $: pats = files.filter((f) => f.role === 'pat' && !f.name.endsWith('_super21'));
   $: inftemps = files.filter((f) => f.role === 'inftemp');
