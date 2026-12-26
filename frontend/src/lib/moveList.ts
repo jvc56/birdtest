@@ -49,3 +49,14 @@ export function inferenceSummary(inference: Inference, previousMove: string | nu
 export function drawShare(draws: number, total: number): string {
   return total > 0 ? `${((100 * draws) / total).toFixed(1)}%` : '—';
 }
+
+/** Whether an inference weighed its leaves by likelihood, so has shares to show in place of draws. */
+export function showsShare(inference: Inference): boolean {
+  return inference.leaves.some((leave) => leave.share !== undefined);
+}
+
+/** A leave's part of the total likelihood, to a tenth of a percent: "31.0%", or "<0.1%" for less. */
+export function shareText(share: number | undefined): string {
+  if (share === undefined) return '—';
+  return share > 0 && share < 0.0005 ? '<0.1%' : `${(100 * share).toFixed(1)}%`;
+}

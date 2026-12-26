@@ -218,9 +218,9 @@ async fn update_min_magpie_version(
         reissuing.unwrap_or(1),
         floor,
     );
-    // And one that plays MAGPIE 0.2.0's rollout settings, that build.
+    // And one whose players have settings only a later build plays, that build.
     let (players, static_bag) = job_rollout_settings(&mut tx, id).await?;
-    let err = rollout_floor_problem(&mut tx, err, &players, static_bag, floor).await?;
+    let err = settings_floor_problem(&mut tx, err, &players, static_bag, floor).await?;
     if !err.fields.is_empty() {
         return Err(err);
     }
@@ -282,7 +282,8 @@ async fn list_input_data(
                     (SELECT COUNT(*) FROM jobs j
                       WHERE j.letterdist_id = d.id OR j.layout_id = d.id)
                   + (SELECT COUNT(*) FROM player_configs pc
-                      WHERE pc.kwg_id = d.id OR pc.klv_id = d.id OR pc.winpct_id = d.id)
+                      WHERE d.id IN (pc.kwg_id, pc.klv_id, pc.winpct_id, pc.pat_id,
+                                     pc.inftemp_id, pc.pegadjust_id))
                   + (SELECT COUNT(*) FROM rating_pools rp
                       WHERE rp.letterdist_id = d.id OR rp.layout_id = d.id)
                     AS references
@@ -312,7 +313,8 @@ async fn delete_input_data(
         "SELECT (SELECT COUNT(*) FROM jobs j
                   WHERE j.letterdist_id = $1 OR j.layout_id = $1)
               + (SELECT COUNT(*) FROM player_configs pc
-                  WHERE pc.kwg_id = $1 OR pc.klv_id = $1 OR pc.winpct_id = $1)
+                  WHERE $1 IN (pc.kwg_id, pc.klv_id, pc.winpct_id, pc.pat_id,
+                               pc.inftemp_id, pc.pegadjust_id))
               + (SELECT COUNT(*) FROM rating_pools rp
                   WHERE rp.letterdist_id = $1 OR rp.layout_id = $1)",
     )
@@ -757,7 +759,8 @@ struct CreatePlayerConfigBody {
     recorder_type: String,
     sort_strategy: Option<String>,
     /// The files this player loads, as `input_data` rows rather than names.
-    /// `winpct_id` is null for a static player, which never loads one.
+    /// `winpct_id` is null for a static player, which never loads one; a
+    /// simmer and a PlayChooser player name theirs.
     kwg_id: Uuid,
     klv_id: Uuid,
     #[serde(default)]
@@ -846,6 +849,151 @@ struct CreatePlayerConfigBody {
     /// is none. For games and game-pairs jobs; static or simming alike.
     #[serde(default)]
     opening_book: Option<bool>,
+    /// A player whose every move MAGPIE's PlayChooser picks (MAGPIE 0.3.0):
+    /// `{"book": "CSW24"}`, or `{"book": null}` for no opening book, or `{}`
+    /// for the lexicon's own where one is published. It takes the place of
+    /// plies and of every setting PlayChooser decides itself, and needs
+    /// `movegens_per_move`. See [`crate::play_chooser`].
+    #[serde(default)]
+    play_chooser: Option<serde_json::Value>,
+    /// A simmer's: whether short simulations sharpen its inferences (MAGPIE
+    /// 0.3.0), `{"enabled": false}` or `{"enabled": true, ...}` with any of
+    /// its settings. Needs `inftemp_id`. Off when left out.
+    #[serde(default)]
+    inference_steer: Option<serde_json::Value>,
+    /// The data tables a simmer or PlayChooser player reads (MAGPIE 0.3.0),
+    /// as `input_data` rows of roles `pat`, `inftemp` and `pegadjust`; null
+    /// for none. `inftemp_id` needs a player that infers.
+    #[serde(default)]
+    pat_id: Option<Uuid>,
+    #[serde(default)]
+    inftemp_id: Option<Uuid>,
+    #[serde(default)]
+    pegadjust_id: Option<Uuid>,
+}
+
+impl CreatePlayerConfigBody {
+    /// Whether the body asks for a PlayChooser player.
+    fn chooses(&self) -> bool {
+        self.play_chooser.as_ref().is_some_and(|v| !v.is_null())
+    }
+
+    /// The simulation settings the body states that only a simmer has, by
+    /// field. A PlayChooser player refuses them as a static one does.
+    fn simmer_settings(&self) -> Vec<&'static str> {
+        let stated = |value: &Option<serde_json::Value>| value.as_ref().is_some_and(|v| !v.is_null());
+        [
+            ("max_iterations", self.max_iterations.is_some()),
+            ("stopping_pct", self.stopping_pct.is_some()),
+            ("use_inference", self.use_inference.is_some()),
+            ("time_limit_secs", self.time_limit_secs.is_some()),
+            ("min_play_iterations", self.min_play_iterations.is_some()),
+            ("threshold", self.threshold.is_some()),
+            ("sampling_rule", self.sampling_rule.is_some()),
+            ("sim_finish", self.sim_finish.is_some()),
+            ("lamc", stated(&self.lamc)),
+            ("rlamc", stated(&self.rlamc)),
+            ("inference_steer", stated(&self.inference_steer)),
+        ]
+        .into_iter()
+        .filter_map(|(field, is_stated)| is_stated.then_some(field))
+        .collect()
+    }
+
+    /// Whether the body states any of the settings a simmer shares with a
+    /// PlayChooser player, beside its win% model.
+    fn states_evaluation(&self) -> bool {
+        self.inference_margin.is_some()
+            || self.utility_w_winpct.is_some()
+            || self.utility_w_spread.is_some()
+            || self.utility_spread_scale.is_some()
+    }
+
+    /// The data tables the body names, in [`crate::play_chooser::TABLES`]' order.
+    fn tables(&self) -> [(crate::play_chooser::Table, Option<Uuid>); 3] {
+        use crate::play_chooser::{INFTEMP, PAT, PEGADJUST};
+        [(PAT, self.pat_id), (INFTEMP, self.inftemp_id), (PEGADJUST, self.pegadjust_id)]
+    }
+}
+
+/// What a PlayChooser player may not state, and what it must: PlayChooser
+/// makes every search setting itself, so one stored here would be shown and
+/// never played. Its budget is required -- without one, MAGPIE would fall
+/// back to seconds, which are not the same work on two machines.
+fn play_chooser_problems(body: &CreatePlayerConfigBody) -> AppError {
+    let mut err = AppError::bad_request("player settings are invalid");
+    let mut stated = body.simmer_settings();
+    if body.num_plies.is_some_and(|plies| plies != 0) {
+        stated.push("num_plies");
+    }
+    if body.endgame_plies.is_some_and(|plies| plies != 0) {
+        stated.push("endgame_plies");
+    }
+    if body.peg_max_bag.is_some_and(|bag| bag != 0) {
+        stated.push("peg_max_bag");
+    }
+    for field in stated {
+        err = err.with_field(field, "PlayChooser decides this itself, move by move: leave it out");
+    }
+    if body.opening_book == Some(true) {
+        err = err.with_field(
+            "opening_book",
+            "would pin the book and turn away every contributor without it: PlayChooser names \
+             its own (play_chooser.book), and plays on without it",
+        );
+    }
+    if body.movegens_per_move.is_none() {
+        err = err.with_field(
+            "movegens_per_move",
+            "is required for a PlayChooser player: it is what each move may cost",
+        );
+    }
+    if body.winpct_id.is_none() {
+        err = err.with_field("winpct_id", "a PlayChooser player must name a win% model");
+    }
+    err
+}
+
+/// Whether the data tables a body names are ones its player would read, and
+/// its steering one that can work: a table nothing reads would be shown and
+/// never used, steering without temperatures does nothing, and steering that
+/// costs more than a quarter of the move's budget can use the move up before
+/// the simulation it is for.
+fn data_table_problems(
+    mut err: AppError,
+    body: &CreatePlayerConfigBody,
+    use_inference: bool,
+    steer: &crate::play_chooser::InferenceSteer,
+) -> AppError {
+    let infers = body.chooses() || use_inference;
+    if body.inftemp_id.is_some() && !infers {
+        err = err.with_field(
+            "inftemp_id",
+            "inference temperatures are read by a player that infers: set use_inference, or \
+             leave them out",
+        );
+    }
+    let Some(settings) = &steer.settings else { return err };
+    if body.inftemp_id.is_none() || !infers {
+        err = err.with_field(
+            "inference_steer",
+            "steering works only on an inference that uses temperatures: name an inftemp_id \
+             and set use_inference, or turn it off",
+        );
+    }
+    if let Some(budget) = body.movegens_per_move.filter(|&budget| budget < settings.least_budget()) {
+        err = err.with_field(
+            "inference_steer",
+            format!(
+                "can take {} move generations, more than a quarter of the {budget} this player \
+                 has for a move: give it at least {}, steer with fewer racks or rollouts, or \
+                 turn it off",
+                settings.most_movegens(),
+                settings.least_budget()
+            ),
+        );
+    }
+    err
 }
 
 /// A player config's endgame and pre-endgame settings as the row stores them.
@@ -1052,6 +1200,19 @@ async fn create_player_config(
         Some(id) => Some(require_role(&state.pool, id, "winpct").await?),
         None => None,
     };
+    // A file imported when anything in `strategy/` was filed as one. Players
+    // made with such a model before keep it.
+    if let Some(name) = winpct.as_ref().filter(|name| !crate::inputdata::is_winpct_name(name)) {
+        return Err(AppError::bad_request("player settings are invalid").with_field(
+            "winpct_id",
+            format!("{name} is not a win% model: MAGPIE names them winpct_<letter distribution>"),
+        ));
+    }
+    for (table, id) in body.tables() {
+        if let Some(id) = id {
+            require_role(&state.pool, id, table.role).await?;
+        }
+    }
 
     // MAGPIE decides per player whether to simulate on plies alone (autoplay
     // reads `sim_args->num_plies > 0`), so that is what a simmer is here too.
@@ -1060,22 +1221,24 @@ async fn create_player_config(
     // on every worker, so it is refused. `num_plays` is not a simulation
     // setting: an opening-rack analysis sizes its move list from it, simulating
     // or not.
-    let simming = body.num_plies.is_some_and(|plies| plies >= 1);
-    let states_simulation = body.max_iterations.is_some()
-        || body.stopping_pct.is_some()
-        || body.use_inference.is_some()
-        || body.time_limit_secs.is_some()
-        || body.min_play_iterations.is_some()
-        || body.threshold.is_some()
-        || body.sampling_rule.is_some()
-        || body.inference_margin.is_some()
-        || body.utility_w_winpct.is_some()
-        || body.utility_w_spread.is_some()
-        || body.utility_spread_scale.is_some()
-        || body.sim_finish.is_some()
-        || body.lamc.as_ref().is_some_and(|v| !v.is_null())
-        || body.rlamc.as_ref().is_some_and(|v| !v.is_null());
-    if states_simulation && !simming {
+    //
+    // The third kind has no plies either: a PlayChooser player says so with
+    // `play_chooser`, and states only what PlayChooser reads.
+    let chooses = body.chooses();
+    let play_chooser = if chooses {
+        let err = play_chooser_problems(&body);
+        let value = body.play_chooser.as_ref().unwrap_or(&serde_json::Value::Null);
+        let (err, resolved) = crate::play_chooser::resolve_play_chooser(err, value, &kwg);
+        if !err.fields.is_empty() {
+            return Err(err);
+        }
+        Some(sqlx::types::Json(resolved))
+    } else {
+        None
+    };
+    let simming = !chooses && body.num_plies.is_some_and(|plies| plies >= 1);
+    let states_simulation = !body.simmer_settings().is_empty() || body.states_evaluation();
+    if states_simulation && !simming && !chooses {
         return Err(AppError::bad_request("player settings are invalid")
             .with_field("num_plies", "a simming player must simulate at least 1 ply"));
     }
@@ -1128,7 +1291,56 @@ async fn create_player_config(
     } else {
         None
     };
-    match (simming, &winpct) {
+    let steer = if simming {
+        let (err, steer) = crate::play_chooser::resolve_steer(
+            AppError::bad_request("player settings are invalid"),
+            body.inference_steer.as_ref(),
+        );
+        if !err.fields.is_empty() {
+            return Err(err);
+        }
+        steer
+    } else {
+        crate::play_chooser::InferenceSteer::off()
+    };
+    let infers = simming && body.use_inference.unwrap_or(crate::magpie_defaults::USE_INFERENCE);
+    let mut err = data_table_problems(
+        AppError::bad_request("player settings are invalid"),
+        &body,
+        infers,
+        &steer,
+    );
+    if !simming && !chooses {
+        for (table, _) in body.tables().iter().filter(|(_, id)| id.is_some()) {
+            err = err.with_field(
+                table.column,
+                "a static player reads no data tables: MAGPIE loads them for a simming or a \
+                 PlayChooser player",
+            );
+        }
+    }
+    // MAGPIE takes the utility correction PAT weights need from the win%
+    // table of the game's own letter distribution, whatever table the player
+    // names. The job's distribution is checked when one is made
+    // (`data_table_job_problem`); a table for no distribution of this lexicon
+    // could never pass it.
+    if let (Some(_), Some(winpct)) = (body.pat_id, &winpct) {
+        let distribution = winpct.strip_prefix("winpct_");
+        if !distribution.is_some_and(|ld| crate::compat::lex_ld_compat(&kwg, ld)) {
+            err = err.with_field(
+                "winpct_id",
+                format!(
+                    "a player with PAT weights must use the win% model of its letter distribution \
+                     (winpct_english, say), which MAGPIE reads for them whatever this names; \
+                     {winpct} is not one for {kwg}"
+                ),
+            );
+        }
+    }
+    if !err.fields.is_empty() {
+        return Err(err);
+    }
+    match (simming || chooses, &winpct) {
         (true, None) => {
             return Err(AppError::bad_request(
                 "a simming player must name a win% model (winpct_id)",
@@ -1167,8 +1379,9 @@ async fn create_player_config(
     // Every setting a request states is written into the row now, from
     // MAGPIE's defaults where the body leaves it out, so a task built from this
     // config means the same thing on every MAGPIE release (see
-    // `magpie_defaults`). A static player's simulation settings stay NULL:
-    // nothing reads them, and the schema's CHECK holds the two sets apart.
+    // `magpie_defaults`). A static player's simulation settings stay NULL, as
+    // do all of a PlayChooser player's but the few PlayChooser reads: nothing
+    // reads them, and the schema's CHECK holds the three kinds apart.
     use crate::magpie_defaults as defaults;
     let sort_strategy =
         body.sort_strategy.clone().unwrap_or_else(|| defaults::SORT_STRATEGY.to_string());
@@ -1177,7 +1390,7 @@ async fn create_player_config(
     let num_plies_recorded = body.num_plies_recorded.unwrap_or(defaults::NUM_PLIES_RECORDED);
     let movegen_margin = body.movegen_margin.unwrap_or(defaults::MOVEGEN_MARGIN);
     let stopping_pct = simming.then(|| body.stopping_pct.unwrap_or(defaults::STOPPING_PCT));
-    let use_inference = simming.then(|| body.use_inference.unwrap_or(defaults::USE_INFERENCE));
+    let use_inference = simming.then_some(infers);
     // With RLAMC on, MAGPIE's CLI asks fewer rollouts of each play unless
     // told otherwise (`config_set_sim_args_rlamc`): its rollouts are slow, and
     // the standard minimum would keep the sim in round robin.
@@ -1194,14 +1407,15 @@ async fn create_player_config(
     let sampling_rule = simming.then(|| {
         body.sampling_rule.clone().unwrap_or_else(|| defaults::SAMPLING_RULE.to_string())
     });
+    let evaluates = simming || chooses;
     let inference_margin =
-        simming.then(|| body.inference_margin.unwrap_or(defaults::INFERENCE_MARGIN));
+        evaluates.then(|| body.inference_margin.unwrap_or(defaults::INFERENCE_MARGIN));
     let utility_w_winpct =
-        simming.then(|| body.utility_w_winpct.unwrap_or(defaults::UTILITY_W_WINPCT));
+        evaluates.then(|| body.utility_w_winpct.unwrap_or(defaults::UTILITY_W_WINPCT));
     let utility_w_spread =
-        simming.then(|| body.utility_w_spread.unwrap_or(defaults::UTILITY_W_SPREAD));
+        evaluates.then(|| body.utility_w_spread.unwrap_or(defaults::UTILITY_W_SPREAD));
     let utility_spread_scale =
-        simming.then(|| body.utility_spread_scale.unwrap_or(defaults::UTILITY_SPREAD_SCALE));
+        evaluates.then(|| body.utility_spread_scale.unwrap_or(defaults::UTILITY_SPREAD_SCALE));
 
     let config = sqlx::query_as::<_, PlayerConfig>(
         "INSERT INTO player_configs
@@ -1215,10 +1429,10 @@ async fn create_player_config(
               endgame_plies, peg_max_bag, peg_stage_top_k, peg_scenario_stride,
               peg_opp_model, peg_nested, peg_nested_cand_caps, peg_nested_max_depth,
               peg_nested_strides, use_wit, movegens_per_move, sim_finish, lamc, rlamc,
-              opening_book)
+              opening_book, play_chooser, inference_steer, pat_id, inftemp_id, pegadjust_id)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,
                  $18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,
-                 $37,$38,$39,$40,$41)
+                 $37,$38,$39,$40,$41,$42,$43,$44,$45,$46)
          RETURNING *",
     )
     .bind(body.name.trim())
@@ -1270,6 +1484,11 @@ async fn create_player_config(
     .bind(rollout.as_ref().map(|r| sqlx::types::Json(r.lamc.clone())))
     .bind(rollout.as_ref().map(|r| sqlx::types::Json(r.rlamc.clone())))
     .bind(&opening_book)
+    .bind(&play_chooser)
+    .bind(simming.then_some(sqlx::types::Json(steer)))
+    .bind(body.pat_id)
+    .bind(body.inftemp_id)
+    .bind(body.pegadjust_id)
     .fetch_one(&state.pool)
     .await
     .map_err(|e| match body.cloned_from_id {
@@ -1542,7 +1761,7 @@ struct CreateJobBody {
     /// holds this many tiles or fewer, both players play the top
     /// static-equity play. 0 to [`crate::rollout_search::MAX_AUTOPLAY_STATIC_BAG`],
     /// 0 (never) when left out; refused on any other job type, whose requests
-    /// carry none. Above 0 the job needs MAGPIE 0.2.0 ([`rollout_floor_problem`]).
+    /// carry none. Above 0 the job needs MAGPIE 0.2.0 ([`settings_floor_problem`]).
     #[serde(default)]
     autoplay_static_bag: Option<i32>,
     #[serde(flatten)]
@@ -1845,14 +2064,23 @@ async fn create_job(
     let planned = {
         let mut conn = state.pool.acquire().await?;
         let planned = plan_jobs(&mut conn, &body).await?;
-        let capture = matches!(
-            body.config,
-            JobTypeConfig::Game { capture_positions: true, .. }
-                | JobTypeConfig::GamePair { capture_positions: true, .. }
-        );
+        let (capture, threading_mode) = match &body.config {
+            JobTypeConfig::Game { capture_positions, threading_mode, .. }
+            | JobTypeConfig::GamePair { capture_positions, threading_mode, .. } => {
+                (*capture_positions, threading_mode.as_str())
+            }
+            _ => (false, "igp"),
+        };
+        let tiles: u32 = distribution.tiles.iter().map(|t| t.count).sum();
+        let game = PairingGame {
+            threading_mode,
+            letterdist_name: &letterdist_name,
+            static_bag: body.autoplay_static_bag.unwrap_or(crate::magpie_defaults::AUTOPLAY_STATIC_BAG),
+            first_turn_bag: tiles as i32 - 2 * RACK_SIZE as i32,
+        };
         for plan in &planned {
             if let Some(pair) = plan.pair {
-                validate_pairing(&mut conn, pair, capture, &letterdist_name)
+                validate_pairing(&mut conn, pair, capture, game)
                     .await
                     .map_err(|e| plan.qualify(e))?;
             }
@@ -2141,8 +2369,56 @@ async fn rollout_floor_problem(
     ))
 }
 
+/// The same for MAGPIE 0.3.0's settings: a PlayChooser player, a steered
+/// inference or a data table. An older build ignores them all and plays on --
+/// a PlayChooser player statically -- with nothing in its result to say so.
+///
+/// The newest build any of the job's settings need is what the error names, so
+/// this is asked first and [`rollout_floor_problem`], whose answer would then
+/// be too low, only when it has nothing to say.
+async fn settings_floor_problem(
+    conn: &mut sqlx::PgConnection,
+    err: AppError,
+    player_config_ids: &[Uuid],
+    autoplay_static_bag: i32,
+    floor: crate::version::Version,
+) -> AppResult<AppError> {
+    use crate::play_chooser::{newer_build_uses, InferenceSteer, MIN_MAGPIE_VERSION};
+    if floor >= MIN_MAGPIE_VERSION {
+        return Ok(err);
+    }
+    type Row = (String, bool, Option<sqlx::types::Json<InferenceSteer>>, bool, bool, bool);
+    let players = sqlx::query_as::<_, Row>(
+        "SELECT name, play_chooser IS NOT NULL, inference_steer, pat_id IS NOT NULL,
+                inftemp_id IS NOT NULL, pegadjust_id IS NOT NULL
+         FROM player_configs WHERE id = ANY($1) ORDER BY name",
+    )
+    .bind(player_config_ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    let mut uses = Vec::new();
+    for (name, chooses, steer, pat, inftemp, pegadjust) in players {
+        let used = newer_build_uses(chooses, steer.as_ref().map(|j| &j.0), [pat, inftemp, pegadjust]);
+        if !used.is_empty() {
+            uses.push(format!("{name}'s {}", used.join(" and ")));
+        }
+    }
+    if uses.is_empty() {
+        return rollout_floor_problem(conn, err, player_config_ids, autoplay_static_bag, floor).await;
+    }
+    Ok(err.with_field(
+        "min_magpie_version",
+        format!(
+            "this job plays {}, which only MAGPIE {MIN_MAGPIE_VERSION} and later play (an older build \
+             plays without them and does not say so): raise the job's oldest MAGPIE (now {floor}) \
+             first",
+            uses.join(", ")
+        ),
+    ))
+}
+
 /// A job's players and its `autoplay_static_bag` (0 for a job type without
-/// one), for [`rollout_floor_problem`] on a job already made.
+/// one), for [`settings_floor_problem`] on a job already made.
 async fn job_rollout_settings(conn: &mut sqlx::PgConnection, job_id: Uuid) -> AppResult<(Vec<Uuid>, i32)> {
     Ok(sqlx::query_as::<_, (Vec<Uuid>, i32)>(
         "SELECT ARRAY[player1_config_id, player2_config_id], autoplay_static_bag
@@ -2663,6 +2939,135 @@ async fn refuse_book_player(conn: &mut sqlx::PgConnection, player_config_id: Uui
     }
 }
 
+/// Only games and game-pairs jobs play a PlayChooser player or read the data
+/// tables, for the reasons they alone open with a book: an opening rack and a
+/// leave game are not games played to win. MAGPIE refuses these settings in
+/// either's requests. (Steering needs a table, so it is refused with one.)
+/// Asked before the checks that read a player's plies: a PlayChooser player has none,
+/// and would pass for a static one.
+async fn refuse_games_only_player(conn: &mut sqlx::PgConnection, player_config_id: Uuid) -> AppResult<()> {
+    let player: Option<(String, bool, bool, bool, bool)> = sqlx::query_as(
+        "SELECT name, play_chooser IS NOT NULL, pat_id IS NOT NULL, inftemp_id IS NOT NULL,
+                pegadjust_id IS NOT NULL
+         FROM player_configs WHERE id = $1",
+    )
+    .bind(player_config_id)
+    .fetch_optional(conn)
+    .await?;
+    let Some((name, chooses, pat, inftemp, pegadjust)) = player else {
+        return Err(AppError::bad_request("no such player"));
+    };
+    let uses = crate::play_chooser::newer_build_uses(chooses, None, [pat, inftemp, pegadjust]);
+    if uses.is_empty() {
+        return Ok(());
+    }
+    Err(AppError::bad_request("this job type cannot be played by this player").with_field(
+        "player_config_id",
+        format!(
+            "{name} plays with {}, which only games and game-pairs jobs do: choose a player \
+             without",
+            uses.join(" and ")
+        ),
+    ))
+}
+
+/// What MAGPIE cannot do with two players' PlayChoosers and data tables in one
+/// game, or with one player's in this job, refused at creation: every worker
+/// would fail every task, or play something else.
+///
+/// - PlayChooser needs `igp`: it spends all of a task's threads on one move,
+///   and under `pgp` every game in progress would have PlayChoosers of its own.
+/// - MAGPIE holds one opening book for a run, so every book the players name,
+///   pinned or PlayChooser's, is the same one.
+/// - One file of PAT weights is prepared for one lexicon at a time.
+/// - The utility correction PAT weights need is read from the win% table of the
+///   job's own letter distribution, whatever the player names.
+/// - A static opening is played before PlayChooser is asked, so one that covers
+///   the first turn leaves PlayChooser's book unused, and the job would show a
+///   book no game opens with. (A pinned book is played first, and is used.)
+async fn data_table_job_problem(
+    conn: &mut sqlx::PgConnection,
+    (player1, player2): (Uuid, Uuid),
+    game: PairingGame<'_>,
+) -> AppResult<()> {
+    let PairingGame { threading_mode, letterdist_name, .. } = game;
+    #[derive(sqlx::FromRow)]
+    struct Row {
+        name: String,
+        chooses: bool,
+        book: Option<String>,
+        lexicon: String,
+        pat_id: Option<Uuid>,
+        winpct: Option<String>,
+    }
+    let players = sqlx::query_as::<_, Row>(
+        "SELECT pc.name, pc.play_chooser IS NOT NULL AS chooses,
+                COALESCE(pc.play_chooser->>'book', pc.opening_book->>'name') AS book,
+                kwg.name AS lexicon, pc.pat_id, wp.name AS winpct
+         FROM player_configs pc
+         JOIN input_data kwg ON kwg.id = pc.kwg_id
+         LEFT JOIN input_data wp ON wp.id = pc.winpct_id
+         WHERE pc.id IN ($1, $2)
+         ORDER BY pc.name",
+    )
+    .bind(player1)
+    .bind(player2)
+    .fetch_all(&mut *conn)
+    .await?;
+
+    let invalid = || AppError::bad_request("job settings are invalid");
+    if let Some(player) = players.iter().find(|p| p.chooses && threading_mode != "igp") {
+        return Err(invalid().with_field(
+            "threading_mode",
+            format!(
+                "must be 'igp' for {}: PlayChooser puts all of a contributor's threads on one move",
+                player.name
+            ),
+        ));
+    }
+    if game.static_bag > 0 && game.static_bag < game.first_turn_bag {
+        if let Some((player, book)) =
+            players.iter().filter(|p| p.chooses).find_map(|p| p.book.as_ref().map(|book| (p, book)))
+        {
+            return Err(invalid().with_field(
+                "autoplay_static_bag",
+                format!(
+                    "{} opens with PlayChooser's {book} opening book, which a static opening would \
+                     leave unused: set this to 0, or choose a player without the book",
+                    player.name
+                ),
+            ));
+        }
+    }
+    let table = format!("winpct_{letterdist_name}");
+    if let Some(player) = players.iter().find(|p| p.pat_id.is_some() && p.winpct.as_deref() != Some(&table)) {
+        return Err(AppError::bad_request(format!(
+            "{} has PAT weights, so its win% model must be the letter distribution's own, {table}, \
+             which MAGPIE reads for them whatever the player names; it is {}",
+            player.name,
+            player.winpct.as_deref().unwrap_or("none")
+        )));
+    }
+    let [a, b] = players.as_slice() else { return Ok(()) };
+    if let (Some(book_a), Some(book_b)) = (&a.book, &b.book) {
+        if (a.chooses || b.chooses) && book_a != book_b {
+            return Err(AppError::bad_request(format!(
+                "{} opens with the {book_a} opening book and {} with the {book_b} one: MAGPIE holds \
+                 one book at a time, so choose players with the same book, or one without",
+                a.name, b.name
+            )));
+        }
+    }
+    if a.pat_id.is_some() && a.pat_id == b.pat_id && a.lexicon != b.lexicon {
+        return Err(AppError::bad_request(format!(
+            "{} plays {} and {} plays {} with the same PAT weights, which MAGPIE prepares for one \
+             lexicon: choose players with their own lexicon's weights",
+            a.name, a.lexicon, b.name, b.lexicon
+        )));
+    }
+    Ok(())
+}
+
 /// A games or game-pairs job whose players' opening books cannot be played,
 /// refused at creation: every worker would fail every task.
 ///
@@ -2849,23 +3254,37 @@ async fn validate_player_compatibility(
     crate::compat::validate_job_files(&files, letterdist_name)
 }
 
+/// What of a games or pairs job its pairings are checked against.
+#[derive(Clone, Copy)]
+struct PairingGame<'a> {
+    threading_mode: &'a str,
+    letterdist_name: &'a str,
+    /// The job's `autoplay_static_bag`, 0 for no static opening.
+    static_bag: i32,
+    /// The tiles in the bag on a game's first turn, both racks drawn. A static
+    /// opening is played while the bag holds more than `static_bag`.
+    first_turn_bag: i32,
+}
+
 /// What a games or pairs job's two players must agree on, checked for one
-/// pairing: the win% model, the files MAGPIE loads by name, and with capture
-/// on, what a captured position keeps. A round robin checks every pairing
+/// pairing: the win% model, the files MAGPIE loads by name, what
+/// [`data_table_job_problem`] says, and with capture on, what a captured
+/// position keeps. A round robin checks every pairing
 /// before it inserts anything.
 async fn validate_pairing(
     conn: &mut sqlx::PgConnection,
     (player1, player2): (Uuid, Uuid),
     capture_positions: bool,
-    letterdist_name: &str,
+    game: PairingGame<'_>,
 ) -> AppResult<()> {
     validate_shared_player_options(&mut *conn, player1, player2).await?;
     validate_player_compatibility(
         &mut *conn,
         &[("player1", player1), ("player2", player2)],
-        letterdist_name,
+        game.letterdist_name,
     )
     .await?;
+    data_table_job_problem(&mut *conn, (player1, player2), game).await?;
     if capture_positions {
         validate_capture_play_cap(&mut *conn, player1, player2).await?;
     }
@@ -2890,7 +3309,7 @@ async fn insert_job_config(
     // Above 0 only for a games or pairs job: anything else refuses it.
     let static_bag = static_bag.unwrap_or(crate::magpie_defaults::AUTOPLAY_STATIC_BAG);
     if let Some((player1, player2)) = pair {
-        let err = rollout_floor_problem(
+        let err = settings_floor_problem(
             &mut *conn,
             AppError::bad_request("the job's MAGPIE floor is too old for its settings"),
             &[player1, player2],
@@ -2926,10 +3345,11 @@ async fn insert_job_config(
                 letterdist_name,
             )
             .await?;
+            refuse_games_only_player(&mut *conn, *player_config_id).await?;
             validate_opening_rack_player(&mut *conn, *player_config_id, *max_results_per_rack)
                 .await?;
             refuse_book_player(&mut *conn, *player_config_id).await?;
-            let err = rollout_floor_problem(
+            let err = settings_floor_problem(
                 &mut *conn,
                 AppError::bad_request("the job's MAGPIE floor is too old for its player"),
                 &[*player_config_id],
@@ -3025,6 +3445,7 @@ async fn insert_job_config(
                 player_config_id, num_iterations, target_rack_counts, racks_per_task,
             },
         ) => {
+            refuse_games_only_player(&mut *conn, *player_config_id).await?;
             validate_leave_player(&mut *conn, *player_config_id, letterdist_name).await?;
             refuse_book_player(&mut *conn, *player_config_id).await?;
             // Every generation seeds and hands out full racks over the pinned

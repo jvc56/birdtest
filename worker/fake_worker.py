@@ -292,8 +292,20 @@ class _SyntheticGame:
 
 def _simulates(player: dict) -> bool:
     """Whether MAGPIE simulates a turn of this player's: it does when the
-    player has plies to simulate, and ranks statically when it has none."""
-    return (player.get("num_plies") or 0) > 0
+    player has plies to simulate, and ranks statically when it has none. A
+    PlayChooser player, whose plies are PlayChooser's to decide and so not
+    stated, simulates every turn here; a real one solves its last few."""
+    return (player.get("num_plies") or 0) > 0 or _is_play_chooser(player)
+
+
+def _is_play_chooser(player: dict) -> bool:
+    return player.get("play_chooser") is not None
+
+
+def _infers(player: dict) -> bool:
+    """Whether the player infers before it simulates. PlayChooser decides that
+    from its budget, and this one always does."""
+    return bool(player.get("use_inference")) or _is_play_chooser(player)
 
 
 def _ranked_move(rng: random.Random, move: dict, player: dict, plies_recorded: int) -> dict:
@@ -314,7 +326,8 @@ def _ranked_move(rng: random.Random, move: dict, player: dict, plies_recorded: i
     entry["win_percentage"] = round(rng.uniform(20, 80), 3)
     # The win%+spread blend, sometimes used to rank moves instead.
     entry["blended_utility"] = round(rng.uniform(0, 1), 3)
-    plies = min(player["num_plies"], plies_recorded)
+    # PlayChooser chooses its own depth: here, every ply the player records.
+    plies = plies_recorded if _is_play_chooser(player) else min(player["num_plies"], plies_recorded)
     if plies:
         entry["plies"] = [
             {
@@ -363,13 +376,15 @@ def _synthetic_position(game: "_SyntheticGame", rng: random.Random, game_index: 
         position["previous_move"] = previous["move"]
         position["previous_move_score"] = previous["score"]
         # What a simmer that infers inferred the opponent kept, from that
-        # move: MAGPIE infers only before a simulation, only with
-        # `use_inference`, and only from a move, so never on a game's first
-        # turn or after a pass.
-        if simulates and player.get("use_inference") and (
+        # move: MAGPIE infers only before a simulation, only for a player that
+        # infers, and only from a move, so never on a game's first turn or
+        # after a pass.
+        if simulates and _infers(player) and (
             previous["score"] or "exch" in previous["move"]
         ):
-            position["inference"] = _synthetic_inference(rng)
+            position["inference"] = _synthetic_inference(
+                rng, weighed=player.get("inference_temperatures") is not None
+            )
     # The move played from here: the top of the ranking, which is what the
     # synthetic game plays.
     position["played_move"] = ranked[0]["move"]
@@ -377,10 +392,14 @@ def _synthetic_position(game: "_SyntheticGame", rng: random.Random, game_index: 
     return position
 
 
-def _synthetic_inference(rng: random.Random) -> dict:
+def _synthetic_inference(rng: random.Random, weighed: bool = False) -> dict:
     """An inference as MAGPIE reports it: how many distinct leaves it found, how
     many it drew, their mean equity, and the most drawn (at most ten), most
-    drawn first."""
+    drawn first.
+
+    `weighed` is one that used inference temperatures: its leaves are the most
+    likely instead, most likely first, each with its share of the likelihood
+    of every leave found, and their draws are in any order."""
     found = rng.randint(1, 300)
     total = rng.randint(found, found * 40)
     leaves = []
@@ -393,6 +412,17 @@ def _synthetic_inference(rng: random.Random) -> dict:
             "draws": draws,
             "equity": round(rng.uniform(-10, 30), 3),
         })
+    if weighed:
+        remaining = 1.0
+        previous = 1.0
+        for leave in leaves:
+            previous = round(min(previous, remaining * rng.uniform(0.2, 0.5)), 6)
+            remaining -= previous
+            leave["share"] = previous
+        drawn = [leave["draws"] for leave in leaves]
+        rng.shuffle(drawn)
+        for leave, draws in zip(leaves, drawn):
+            leave["draws"] = draws
     return {"num_leaves": found, "total_draws": total,
             "average_equity": round(rng.uniform(0, 20), 3), "leaves": leaves}
 

@@ -15,10 +15,18 @@
   import { matchups as matchupsOf, matchupsAllowed, matchupSummary } from '$lib/roundRobin';
   import {
     MAX_AUTOPLAY_STATIC_BAG,
-    ROLLOUT_MIN_MAGPIE,
-    belowRolloutFloor,
-    rolloutFloorReason
+    ROLLOUT_MIN_MAGPIE
   } from '$lib/rolloutSearch';
+  import {
+    belowNeeded,
+    gamesOnlyConflict,
+    isStatic,
+    moveFloor,
+    neededMagpie,
+    playerKind,
+    staticOpeningConflict,
+    type RaisedFloor
+  } from '$lib/playChooser';
 
   let configs: PlayerConfig[] = [];
   let files: InputData[] = [];
@@ -118,7 +126,7 @@
   // whatever its recorder). And no player reports more plays than num_plays,
   // which sizes the move list.
   $: selectedConfig = configs.find((config) => config.id === playerConfigId);
-  $: selectedStatic = selectedConfig ? selectedConfig.num_plies === 0 : false;
+  $: selectedStatic = selectedConfig ? isStatic(selectedConfig) : false;
   $: consensusProblem =
     jobType !== 'opening_rack' || selectedStatic
       ? null
@@ -137,53 +145,66 @@
   // A job analysing a rack more than once sends its later analyses' moves,
   // which only MAGPIE 0.1.5 and later read: raising the most passes past one
   // raises the job's floor to match, once, when it is older. Keyed on the
-  // most alone, so what the admin types in the floor afterwards stands.
-  function raiseFloorFor(max: number) {
-    if (max > 1 && minMagpieVersion && !versionAtLeast(minMagpieVersion, CANDIDATES_MIN_MAGPIE)) {
-      minMagpieVersion = CANDIDATES_MIN_MAGPIE;
-    }
+  // most alone, so what the admin types in the floor afterwards stands: the
+  // floor is read inside the function, where it is no dependency, and set here,
+  // where the checks that read it are seen to come after.
+  function floorFor(max: number): string {
+    return max > 1 && minMagpieVersion && !versionAtLeast(minMagpieVersion, CANDIDATES_MIN_MAGPIE)
+      ? CANDIDATES_MIN_MAGPIE
+      : minMagpieVersion;
   }
-  $: if (jobType === 'opening_rack' && !selectedStatic) raiseFloorFor(maxResults);
+  $: if (jobType === 'opening_rack' && !selectedStatic) minMagpieVersion = floorFor(maxResults);
   // A job that plays any of MAGPIE 0.2.0's rollout settings -- a player's
-  // rollout finish, LAMC or RLAMC, or a static opening -- needs that build: an
-  // older one plays without them. Its floor is raised to match when it is
-  // older, once per change of what needs it, so a floor typed afterwards
-  // stands (and the server refuses one too old).
-  $: rolloutReason =
+  // rollout finish, LAMC or RLAMC, or a static opening -- or 0.3.0's
+  // PlayChooser, steering or data tables needs that build: an older one plays
+  // without them. Its floor is raised to match when it is older, once per
+  // change of what needs it, so a floor typed afterwards stands (and the
+  // server refuses one too old).
+  $: needed =
     jobType === 'leave_generation'
       ? null
-      : rolloutFloorReason(
+      : neededMagpie(
           roundRobin ? players : selectedConfig ? [selectedConfig] : [],
           roundRobin ? autoplayStaticBag || 0 : 0
         );
   let raisedFor: string | null = null;
-  $: if (rolloutReason !== raisedFor) {
-    raisedFor = rolloutReason;
-    if (rolloutReason && minMagpieVersion && belowRolloutFloor(minMagpieVersion)) {
-      minMagpieVersion = ROLLOUT_MIN_MAGPIE;
-    }
+  let raised: RaisedFloor | null = null;
+  $: if ((needed?.reason ?? null) !== raisedFor) {
+    raisedFor = needed?.reason ?? null;
+    ({ floor: minMagpieVersion, raised } = moveFloor(minMagpieVersion, raised, needed));
+    // Which can be below what analysing a rack more than once needs.
+    if (jobType === 'opening_rack' && !selectedStatic) minMagpieVersion = floorFor(maxResults);
   }
-  $: rolloutFloorProblem =
-    rolloutReason && /^\d+\.\d+(\.\d+)?$/.test(minMagpieVersion.trim()) && belowRolloutFloor(minMagpieVersion)
-      ? `This job plays ${rolloutReason}, which needs MAGPIE ${ROLLOUT_MIN_MAGPIE} or later: set Oldest MAGPIE to at least that.`
+  $: neededProblem =
+    needed && /^\d+\.\d+(\.\d+)?$/.test(minMagpieVersion.trim()) && belowNeeded(minMagpieVersion, needed)
+      ? `This job plays ${needed.reason}, which needs MAGPIE ${needed.version} or later: set Oldest MAGPIE to at least that.`
       : null;
+  // PlayChooser puts all of a task's threads on one move, so its jobs are igp.
+  $: chooser = roundRobin ? players.find((config) => config.play_chooser) : undefined;
+  $: threadingProblem =
+    chooser && threadingMode === 'pgp'
+      ? `${chooser.name} plays with PlayChooser, which needs intra-game parallelism.`
+      : null;
+  $: staticOpeningProblem = roundRobin ? staticOpeningConflict(players, autoplayStaticBag || 0) : null;
   $: confidenceProblem =
     (jobType === 'games' || jobType === 'game_pairs') && testEnabled
       ? checkConfidence(confidencePct)
       : null;
+  // PlayChooser and the data tables play games alone, for either job of one player.
+  $: gamesOnly = roundRobin || !selectedConfig ? null : gamesOnlyConflict(selectedConfig);
   $: openingRackConflict =
-    jobType !== 'opening_rack' || !selectedConfig
+    jobType !== 'opening_rack' || !selectedConfig || gamesOnly
       ? null
       : selectedConfig.recorder_type === 'best' &&
           selectedConfig.num_plays_recorded > 1 &&
-          selectedConfig.num_plies === 0
+          selectedStatic
         ? `${selectedConfig.name} is static and records only the best move, so this job would store one play per rack rather than the ${selectedConfig.num_plays_recorded} it asks for.`
         : selectedConfig.num_plays < selectedConfig.num_plays_recorded
           ? `${selectedConfig.name} generates ${selectedConfig.num_plays} plays, so this job would store at most that many per rack rather than the ${selectedConfig.num_plays_recorded} it asks for.`
           : null;
   // A leave job's player plays statically on equity.
   $: leaveConflict =
-    jobType !== 'leave_generation' || !selectedConfig ? null : leavePlayerConflict(selectedConfig);
+    jobType !== 'leave_generation' || !selectedConfig || gamesOnly ? null : leavePlayerConflict(selectedConfig);
 
   onMount(async () => {
     try {
@@ -298,8 +319,23 @@
       fromSubmit = true;
       return;
     }
-    if (rolloutFloorProblem) {
-      error = `Oldest MAGPIE: ${rolloutFloorProblem}`;
+    if (gamesOnly) {
+      error = `Player: ${gamesOnly}`;
+      fromSubmit = true;
+      return;
+    }
+    if (threadingProblem) {
+      error = `Threading: ${threadingProblem}`;
+      fromSubmit = true;
+      return;
+    }
+    if (staticOpeningProblem) {
+      error = `Static opening: ${staticOpeningProblem}`;
+      fromSubmit = true;
+      return;
+    }
+    if (neededProblem) {
+      error = `Oldest MAGPIE: ${neededProblem}`;
       fromSubmit = true;
       return;
     }
@@ -378,9 +414,9 @@
       <p class="mt-1 text-xs text-muted-foreground">
         Server-wide floor: {serverFloor || '—'}. Workers below this are never offered the job;
         raise it per job when the work needs a newer MAGPIE.
-        {#if rolloutReason}This job plays {rolloutReason}, which needs {ROLLOUT_MIN_MAGPIE} or later.{/if}
+        {#if needed}This job plays {needed.reason}, which needs {needed.version} or later.{/if}
       </p>
-      {#if rolloutFloorProblem}<p class="field-error">{rolloutFloorProblem}</p>{/if}
+      {#if neededProblem}<p class="field-error">{neededProblem}</p>{/if}
     </div>
     <div>
       <label class="label" for="max-task-seconds">Task Time Limit (Seconds)</label>
@@ -451,7 +487,8 @@
         <input id="cutoff" type="number" min="0" max="100" step="any" required class="input" bind:value={simCutoff} />
         <p class="mt-1 text-xs text-muted-foreground">
           How close to 0% or 100% two plays' win percentages must be for a simulation to treat
-          them as equal and rank them by equity instead.
+          them as equal and rank them by equity instead.{#if chooser}{' '}PlayChooser players don't use
+            this.{/if}
         </p>
       </div>
     {/if}
@@ -470,12 +507,13 @@
                 ? ''
                 : 's'} recorded
             {:else}
-              {config.name} — {config.num_plies > 0 ? `${config.num_plies}-ply sim` : 'static'}, by
+              {config.name} — {playerKind(config)}, by
               {config.sort_strategy}{config.use_wordmap ? ', wordmap' : ''}
             {/if}
           </option>
         {/each}
       </select>
+      {#if gamesOnly}<p class="field-error">{gamesOnly}</p>{/if}
     </div>
   {/if}
 
@@ -579,7 +617,7 @@
               <span class="truncate" title={config.name}>{config.name}</span>
             </label>
             <span class="shrink-0 text-xs text-muted-foreground">
-              {config.num_plies > 0 ? `${config.num_plies}-ply sim` : 'static'}
+              {playerKind(config)}
             </span>
           </li>
         {/each}
@@ -675,10 +713,10 @@
       </label>
       <p class="mt-1 text-xs text-muted-foreground">
         Keeps the position analysed on every turn of every game, with its ranked moves, for
-        signed-in users to search on the job's page. It roughly doubles the rows a job produces,
+        anyone to search on the job's page. It roughly doubles the rows a job produces,
         and a batch is at most {jobType === 'games' ? '1,000 games' : '500 pairs'} while saving.
         A static player ranks its plays on every turn, up to the number it records, which slows
-        its games; a simming player's ranking costs nothing extra.
+        its games; a simming or PlayChooser player's ranking costs nothing extra.
       </p>
       {#if jobType === 'game_pairs' && capturePositions}
         <label class="mt-2 flex items-center gap-2">
@@ -701,8 +739,10 @@
       <p class="mt-1 text-xs text-muted-foreground">
         Intra-game parallelism gives all of a task's threads to one game's simulation, which makes a
         simulation bounded by iterations reproducible; per-game parallelism plays games in parallel,
-        a thread each. It only matters when a player simulates.
+        a thread each. It only matters when a player simulates. A PlayChooser player needs
+        intra-game parallelism.
       </p>
+      {#if threadingProblem}<p class="field-error">{threadingProblem}</p>{/if}
     </div>
     <div>
       <label class="label" for="staticbag">Static Opening Until Bag (-apstaticbag)</label>
@@ -722,6 +762,7 @@
         late position before the players' own choices matter. 0 is never. Above 0 the job needs
         MAGPIE {ROLLOUT_MIN_MAGPIE} or later.
       </p>
+      {#if staticOpeningProblem}<p class="field-error">{staticOpeningProblem}</p>{/if}
     </div>
   {:else}
     {#if leaveConflict}

@@ -12,7 +12,16 @@
    */
   import type { BoardData, SavedPosition } from '$lib/api';
   import { leaveOf, parseCgp, seatToMove } from '$lib/cgp';
-  import { drawShare, inferenceSummary, plyAt, plyColumns, plyHeaders, showsIterations } from '$lib/moveList';
+  import {
+    drawShare,
+    inferenceSummary,
+    plyAt,
+    plyColumns,
+    plyHeaders,
+    shareText,
+    showsIterations,
+    showsShare
+  } from '$lib/moveList';
   import Board, { PLAYED_COLORS, PLAYED_TINTS } from './Board.svelte';
 
   export let position: SavedPosition;
@@ -109,7 +118,7 @@
             {#if showIters}<th class="text-right" title="How often the simulation played the move out">Iters</th>{/if}
             {#each headers as header}<th class="text-right" title={header.title}>{header.label}</th>{/each}
             {#if solved}
-              <th class="text-right" title="The mover's projected final spread">Spread</th>
+              <th class="text-right" title="The mover's projected final spread; none (—) for a move the solve ranked only on who wins">Spread</th>
               <th class="text-right" title="The endgame depth the move was ranked at">Solved Plies</th>
             {/if}
           </tr>
@@ -149,6 +158,10 @@
       </table>
       {#if position.inference}
         {@const inference = position.inference}
+        <!-- An inference that weighed racks by temperature puts its leaves in
+             order of likelihood; how often each was drawn is then beside the
+             point. -->
+        {@const weighed = showsShare(inference)}
         <div class="mt-3 space-y-1" data-testid="position-inference">
           <p class="text-xs">{inferenceSummary(inference, position.previous_move)}.</p>
           {#if inference.leaves.length}
@@ -157,7 +170,11 @@
               <thead>
                 <tr>
                   <th title="What the opponent kept">Leave</th>
-                  <th class="text-right">Draws</th>
+                  {#if weighed}
+                    <th class="text-right" title="The leave's part of the total likelihood">Share</th>
+                  {:else}
+                    <th class="text-right">Draws</th>
+                  {/if}
                   <th class="text-right">Equity</th>
                 </tr>
               </thead>
@@ -166,7 +183,11 @@
                   <tr>
                     <td class="font-mono">{leave.leave || '—'}</td>
                     <td class="text-right tabular-nums">
-                      {leave.draws.toLocaleString()} ({drawShare(leave.draws, inference.total_draws)})
+                      {#if weighed}
+                        {shareText(leave.share)}
+                      {:else}
+                        {leave.draws.toLocaleString()} ({drawShare(leave.draws, inference.total_draws)})
+                      {/if}
                     </td>
                     <td class="text-right tabular-nums">{leave.equity.toFixed(1)}</td>
                   </tr>

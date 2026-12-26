@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { api, type InputData, type PlayerConfig } from '$lib/api';
   import { rolloutSummary } from '$lib/rolloutSearch';
+  import { playerKind } from '$lib/playChooser';
 
   let configs: PlayerConfig[] = [];
   let files: InputData[] = [];
@@ -54,7 +55,7 @@
     <thead>
       <tr>
         <th>Name</th><th>Recorder</th><th>Sort</th><th>Lexicon</th><th>Leaves</th>
-        <th>Win%</th><th class="text-right">Iterations</th><th class="text-right">Plies</th><th>Rollouts</th><th></th>
+        <th>Win%</th><th class="text-right">Iterations</th><th>Plays By</th><th>Rollouts</th><th></th>
       </tr>
     </thead>
     <tbody>
@@ -67,7 +68,7 @@
           <td>{fileName(config.klv_id)}</td>
           <td>{fileName(config.winpct_id)}</td>
           <td class="text-right tabular-nums">{config.max_iterations ?? '—'}</td>
-          <td class="text-right tabular-nums">{config.num_plies ?? '—'}</td>
+          <td class="whitespace-nowrap">{playerKind(config)}</td>
           <!-- The rollout finish, LAMC and RLAMC: every setting is on the player's page. -->
           <td>{config.num_plies > 0 ? rolloutSummary(config) || 'plain' : '—'}</td>
           <td class="text-right">

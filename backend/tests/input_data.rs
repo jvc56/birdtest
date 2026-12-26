@@ -548,6 +548,65 @@ async fn lexica_and_leaves_are_stored_once_by_digest() {
     assert_eq!(keys, stored, "and nothing new was uploaded beside them");
 }
 
+/// I-INPUT-12: the data tables beside the win% models -- PAT weights,
+/// inference temperatures, pre-endgame adjustments -- are imported under roles
+/// of their own, by the names MAGPIE loads them by, their bytes kept in the
+/// object store and served to a worker. One an import before migration 0008
+/// left without its bytes is known, and gets them.
+#[tokio::test]
+async fn the_data_tables_are_imported_under_their_own_roles() {
+    let db = TestDb::new().await;
+    let fixture = Fixture::new();
+    let tables = [
+        ("strategy/CSW24.pat", "pat", "CSW24"),
+        ("strategy/CSW24_inftemp.csv", "inftemp", "CSW24_inftemp"),
+        ("strategy/CSW24_pegadjust.csv", "pegadjust", "CSW24_pegadjust"),
+    ];
+    let paths: Vec<String> = tables.iter().map(|(path, ..)| format!("data/{path}")).collect();
+    let mut files = fixture_files();
+    files.extend(paths.iter().map(|path| (path.as_str(), noise(path, 300))));
+    fixture.serve_whole(tarball(&files));
+    let (state, _bucket) = import_state(&db, &fake_github(fixture.clone()).await).await;
+    let admin = Admin::new(&db, state.clone()).await;
+    let bytes = |path: &str| noise(&format!("data/{path}"), 300);
+    let migrated: Uuid = sqlx::query_scalar(
+        "INSERT INTO input_data (path, role, name, sha256, bytes, tarball_date)
+         VALUES ($1, 'inftemp', 'CSW24_inftemp', $2, 300, '20251004') RETURNING id",
+    )
+    .bind(tables[1].0)
+    .bind(sha(&bytes(tables[1].0)))
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+
+    let import = run_import(&db, &state).await;
+    assert_eq!(admin.confirm(import).await, (StatusCode::OK, json!({ "inserted": 7 })));
+    let worker = Uuid::new_v4();
+    sqlx::query("INSERT INTO anonymous_workers (uuid) VALUES ($1)").bind(worker).execute(&db.pool).await.unwrap();
+    let app = birdtest::app(state.clone());
+    for (path, role, name) in tables {
+        let rows: Vec<(Uuid, String, String, Option<String>)> =
+            sqlx::query_as("SELECT id, role, name, object_key FROM input_data WHERE path = $1")
+                .bind(path)
+                .fetch_all(&db.pool)
+                .await
+                .unwrap();
+        assert_eq!(rows.len(), 1, "{path}: {rows:?}");
+        let (id, as_role, as_name, key) = &rows[0];
+        assert_eq!((as_role.as_str(), as_name.as_str()), (role, name), "{path}");
+        assert_eq!(*id == migrated, role == "inftemp", "{path}: the known row is the one kept");
+        assert_eq!(key.as_deref(), Some(format!("inputs/{}", sha(&bytes(path))).as_str()), "{path}");
+        let request = axum::http::Request::get(format!("/api/worker/input?sha256={}", sha(&bytes(path))))
+            .header("x-worker-uuid", worker.to_string())
+            .body(axum::body::Body::empty())
+            .unwrap();
+        let response = tower::ServiceExt::oneshot(app.clone(), request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        let served = axum::body::to_bytes(response.into_body(), 10_000).await.unwrap();
+        assert_eq!(served, bytes(path), "{path} is served as it was imported");
+    }
+}
+
 /// I-INPUT-4: importing the same tarball a second time changes nothing:
 /// every file stages as `known`, so the import goes straight to `nothing_new`
 /// -- not `staged`, where it offered an Insert of 0 rows and waited a day to

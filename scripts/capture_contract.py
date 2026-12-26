@@ -29,6 +29,8 @@ What is captured, and from what:
 | result-<type>.json               | the first result of each job type the server      |
 |                                  | accepted (`games`, `game-pairs`, `opening-rack`,  |
 |                                  | `leave-generation`)                               |
+| result-games-play-chooser.json   | the first accepted games result whose player 1 is |
+|                                  | a PlayChooser player                              |
 | heartbeat.json                   | the first heartbeat                               |
 
 Nothing is normalised: the values are the ones that crossed the wire, so a
@@ -55,11 +57,16 @@ RESULT_NAMES = {
     "leave_generation": "result-leave-generation.json",
 }
 
+# A games result whose player 1 has its plays chosen by PlayChooser is a fixture
+# of its own.
+PLAY_CHOOSER_RESULT = "result-games-play-chooser.json"
+
 # Every fixture this proxy knows how to capture, in the order TESTING.md lists
 # them.
 FIXTURES = (
     "assignment-game-pairs.json",
     "result-games.json",
+    PLAY_CHOOSER_RESULT,
     "result-game-pairs.json",
     "result-opening-rack.json",
     "result-leave-generation.json",
@@ -94,9 +101,9 @@ class Recorder:
         self.out_dir = out_dir
         self.wanted = set(wanted)
         self.captured: Dict[str, dict] = {}
-        # A result names only its claim token, so the job type it answers is
-        # the one the assignment for that token carried.
-        self.job_types: Dict[str, str] = {}
+        # A result names only its claim token, so the fixture it is comes from
+        # the assignment for that token.
+        self.result_names: Dict[str, Optional[str]] = {}
         self.lock = threading.Lock()
         # Every exchange, in order, for tests that assert on what was said:
         # (method, path, request body, status, response body).
@@ -122,7 +129,11 @@ class Recorder:
             if route == "/api/worker/task" and status == 200 and response \
                     and "task_request" in response:
                 job_type = response["task_request"].get("job_type")
-                self.job_types[response.get("claim_token")] = job_type
+                name = RESULT_NAMES.get(job_type)
+                player1 = response["task_request"].get("player1") or {}
+                if job_type == "games" and player1.get("play_chooser"):
+                    name = PLAY_CHOOSER_RESULT
+                self.result_names[response.get("claim_token")] = name
                 if "worker_uuid" in response:
                     self._keep("anon-uuid-assignment.json", response)
                     return
@@ -133,7 +144,7 @@ class Recorder:
                     self._keep("expected-data.json", expected)
             elif route == "/api/worker/result" and status == 200 and request \
                     and (response or {}).get("accepted") is True:
-                name = RESULT_NAMES.get(self.job_types.get(request.get("claim_token")))
+                name = self.result_names.get(request.get("claim_token"))
                 if name:
                     self._keep(name, request)
             elif route == "/api/worker/heartbeat" and status < 300 and request:

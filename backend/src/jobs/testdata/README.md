@@ -42,6 +42,11 @@ divergences -- for `fake_worker_game_pairs_divergence.json`. Each position is
 shaped by the player on turn, as MAGPIE's are: simulated for a simmer, static
 otherwise.
 
+`fake_worker_games_play_chooser.json` answers
+`contract-fixtures/assignment-games-play-chooser.json`: a PlayChooser player
+and a simmer whose inferences both use temperatures, so every leave of an
+inference states its share.
+
 What each mode prints (see `emit_fixture` in the script):
 
 | Mode | Output |

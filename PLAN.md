@@ -1086,7 +1086,7 @@ Shows all jobs with: job type, status, allocation, and a completion counter (tas
 - A **Significance Test** card, for a job that runs the test (one without has none, and `games.test` is `null`) (`MatchTestCard.svelte`, `lib/matchTest.ts`): a badge (`running`, the better player by name in its colour, `inconclusive`, or paused or not decided from the job's own status), then three tiles — **Verdict** ("Too early" before the minimum, "No verdict yet", the better player's name with when it was decided, or why there is none), **player 1's score** to two places with its interval (nothing on a rating scale; for a decided job, how many pairs finished after the decision), and the **pairs** (or games) played of the cap over a progress bar marking the minimum — a chart of the interval with 50% always in the middle, its left half player 2's colour and its right half player 1's, and a folded explanation with the job's own confidence. It uses the match score card's player colours and no green or red.
 - The pentanomial (game pairs only), in the Significance Test card: the pair outcomes the test is computed from, as one bar from player 1's sweeps (solid blue) through even pairs (grey) to player 2's (solid orange), a split pair fainter than a sweep, and a key giving each part's count and share of the pairs (`lib/charts/pentanomial.ts` `pairOutcomes`). Ratings are not here — they are pool-scoped and live on the [ratings page](#the-ratings-page).
 - A **match score** card, after the settings and before the Significance Test card (`MatchScore.svelte`, `lib/matchScore.ts`): each player's name in its own colour (player 1 blue, player 2 orange) over its share of the points to two places, a draw counting half, the leader's in bold; a bar of the games each won, its count written in its player's part and the draws a grey part between; then each player's average score and the average spread, as what the player ahead leads by, to two places. Colour tells the players apart and marks neither as better. A pairs job's card has a toggle, **All games · N** / **Diverged · M**, that switches every figure to only the games of the pairs whose two games did not play identically (`games.divergent`). It counts games for a pairs job too. For a job without a test it is the job's result. The averages are the batches' `p1_score_mean` / `p2_score_mean` weighted by their games, over every result of the job (one per task; `jobstats::SCORE_MEANS`).
-- **Saved positions**, for a job with `capture_positions` set: one captured position at a time, drawn on the job's own board (`Board.svelte`) — its premium squares from the layout, the tiles with their letters and scores (a blank in lower case, scoring nothing), both racks and scores with the player to move marked, the tiles the move before it placed bordered in a colour of its own (a dusty lavender, apart from both players'), and the move played from here washed in its player's colour (player 1 blue, player 2 orange: the match score card's), a key naming whose each was — beside its ranked moves — each with its win percentage, how often the simulation played it out (**Iters**), and its first two plies' average score and bingo percentage (P1-S, P1-BP, P2-S, P2-BP, P1 the reply) when it was simulated, and a solved move's depth as **Solved Plies** — and its CGP as text. A simulated position past turn 0 whose player inferred the opponent's leave first (its previous move not a pass) shows that inference under the moves: "Inferred from MOVE: N possible leaves, average equity E", and up to ten of the leaves the opponent most likely kept, with their draws and equity. **Random position** draws another (`GET /api/jobs/:id/positions/random`); a rack search shows that rack's positions newest first, one at a time with **Next** and **Previous** (`GET /api/jobs/:id/positions?rack=`). On a game-pairs job each position comes with its `partner`, the same turn of the pair's other game, and one of the two is drawn at a time ("Game 1 of the pair", "Game 2 of the pair"), with a toggle between them naming each game's player to move ("static-equity's move"); a rack both games hold finds the pair once. A job keeping only first divergences (`capture_first_divergence`) shows exactly the turn each pair's players first chose differently. There is no list of the newest positions: a job that captures holds millions, and one at a time on a board is what the section is for. The CGP and the move notation are read by `lib/cgp.ts` as MAGPIE writes them (`game_get_cgp_string`, `move_get_string`: `8G HUH` across, `E9 (E)RUVIM` down, letters played through in parentheses, `[L·L]` for a multi-letter tile); a position it cannot read is shown as text. The board scales to its box, so a phone shows it whole. From an `lg` screen up the pane is a grid of `minmax(24rem,1fr) minmax(0,1fr)`: the board and the moves share it equally, the board never under 24rem and never over 42rem (`max-w-2xl`), and the moves start right beside it and fill the rest of the row, every cell on one line with tight padding (as in the opening-rack lookup's table), the inference's leaves as wide as the moves above them; narrower, the moves go under the board. The rack tiles stay square, shrinking to fit one line rather than deforming. Anyone may see them, signed in or not: an account only makes API keys. Clicking a ranked move to preview it on the board is a follow-up.
+- **Saved positions**, for a job with `capture_positions` set: one captured position at a time, drawn on the job's own board (`Board.svelte`) — its premium squares from the layout, the tiles with their letters and scores (a blank in lower case, scoring nothing), both racks and scores with the player to move marked, the tiles the move before it placed bordered in a colour of its own (a dusty lavender, apart from both players'), and the move played from here washed in its player's colour (player 1 blue, player 2 orange: the match score card's), a key naming whose each was — beside its ranked moves — each with its win percentage, how often the simulation played it out (**Iters**), and its first two plies' average score and bingo percentage (P1-S, P1-BP, P2-S, P2-BP, P1 the reply) when it was simulated, and a solved move's depth as **Solved Plies** — and its CGP as text. A simulated position past turn 0 whose player inferred the opponent's leave first (its previous move not a pass) shows that inference under the moves: "Inferred from MOVE: N possible leaves, average equity E", and up to ten of the leaves the opponent most likely kept, with their draws and equity. **Random position** draws another (`GET /api/jobs/:id/positions/random`); a rack search shows that rack's positions newest first, one at a time with **Next match** and **Previous match** (`GET /api/jobs/:id/positions?rack=`). Under them four buttons step through the game the position is of -- to its start, a turn back, a turn on, to its end, the middle two the left and right arrow keys as well -- beside "Turn 5 of 24". The first step fetches the whole game (`GET /api/jobs/:id/games/:task_id/:game_index`), so the rest ask nothing of the server; until then the total is not shown. **Random game** opens one drawn at random at its first saved turn (`GET /api/jobs/:id/games/random`). A pairs job steps through the game being shown, the toggle still switching to the other's answer at that turn while it has one; a job keeping only first divergences has one turn a pair, so neither the steps nor the button. An inference that weighed racks by temperature lists its leaves by their **Share** of the likelihood in place of their draws. On a game-pairs job each position comes with its `partner`, the same turn of the pair's other game, and one of the two is drawn at a time ("Game 1 of the pair", "Game 2 of the pair"), with a toggle between them naming each game's player to move ("static-equity's move"); a rack both games hold finds the pair once. A job keeping only first divergences (`capture_first_divergence`) shows exactly the turn each pair's players first chose differently. There is no list of the newest positions: a job that captures holds millions, and one at a time on a board is what the section is for. The CGP and the move notation are read by `lib/cgp.ts` as MAGPIE writes them (`game_get_cgp_string`, `move_get_string`: `8G HUH` across, `E9 (E)RUVIM` down, letters played through in parentheses, `[L·L]` for a multi-letter tile); a position it cannot read is shown as text. The board scales to its box, so a phone shows it whole. From an `lg` screen up the pane is a grid of `minmax(24rem,1fr) minmax(0,1fr)`: the board and the moves share it equally, the board never under 24rem and never over 42rem (`max-w-2xl`), and the moves start right beside it and fill the rest of the row, every cell on one line with tight padding (as in the opening-rack lookup's table), the inference's leaves as wide as the moves above them; narrower, the moves go under the board. The rack tiles stay square, shrinking to fit one line rather than deforming. Anyone may see them, signed in or not: an account only makes API keys. Clicking a ranked move to preview it on the board is a follow-up.
 
 **Opening rack analysis**
 
@@ -1911,7 +1911,10 @@ not at dispatch, and never by the client.
 |---|---|---|---|
 | `kwg` | **each player**, independently (`-l1` / `-l2`) | `lexica/<name>.kwg` | per-player lexicons are first-class; `PlayerSpec.lexicon` only fell back to a shared one because birdtest sent one |
 | `klv` | each player (`-k1` / `-k2`) | `lexica/<name>.klv2` | `get_default_klv_name(lex) = lex` — the old default was a duplicate of the lexicon name |
-| `winpct` | each player, **only if it simulates** | `strategy/<name>.csv` | `DEFAULT_WIN_PCT_PREFIX "winpct_"` + the letter distribution (`winpct_english`), checked to cover the distribution's bag; loaded lazily by `config_load_win_pcts`. The dev and tier-6 seeds pick `winpct_<distribution>`, falling back to a pre-20260925 `winpct` |
+| `winpct` | each player, **only if it simulates** or is a PlayChooser player | `strategy/<name>.csv` | `DEFAULT_WIN_PCT_PREFIX "winpct_"` + the letter distribution (`winpct_english`), checked to cover the distribution's bag; loaded lazily by `config_load_win_pcts`. The dev and tier-6 seeds pick `winpct_<distribution>`, falling back to a pre-20260925 `winpct`. Only a `winpct*.csv` is imported as one, and a player may name no other: any other table MAGPIE adds there is skipped, as `<lexicon>_outcheck.csv` is, the weights of a check it no longer has |
+| `pat` | each simming or PlayChooser player that names one | `strategy/<name>.pat` (`CSW24`; `CSW24_super21` for the 21 board) | loaded only when the task names it. Read with the win% model of the letter distribution, which must be `winpct_<distribution>` |
+| `inftemp` | the same, if it infers | `strategy/<name>.csv` (`CSW24_inftemp`, named for the leaves) | the same |
+| `pegadjust` | the same | `strategy/<name>.csv` (`CSW24_pegadjust`, named for the lexicon) | the same |
 | `letterdist` | **the job** — one per job, shared by both players | `letterdistributions/<name>.csv` | stated by the job, never inferred |
 | `layout` | **the job** — `standard15` unless stated | `layouts/standard15.txt` | `board_layout_get_default_name()` = `"standard" BOARD_DIM`, `DEFAULT_BOARD_DIM = 15` |
 
@@ -2109,20 +2112,20 @@ is the first thing that breaks.
    does not pin, so no job can be made on it: the worker checks every name a
    task carries and fails the task (after claiming it) otherwise, so a job
    pinned to `CSW24.v2` would have stopped every worker it reached.
-4. Upload every `kwg`, `klv` and `winpct` entry's bytes to the object store, keyed by
+4. Upload every `kwg`, `klv`, `winpct`, `pat`, `inftemp` and `pegadjust` entry's bytes to the object store, keyed by
    digest, while the archive is still in memory — re-downloading 190 MB at
    confirmation time for files already hashed would be pure waste. The server
    builds reference wordmaps and rack info tables from the first two,
-   and serves any of the three to a worker whose own copy is not the one a job pins
-   ([`GET /api/worker/input`](#get-apiworkerinputsha256digest)); a `winpct` file is
-   neither read nor built from server-side and is stored for that alone (from 2026-11;
-   before, it stayed digest-only). An object already present is skipped, so a tarball whose
+   and serves any of them to a worker whose own copy is not the one a job pins
+   ([`GET /api/worker/input`](#get-apiworkerinputsha256digest)); a `winpct` file or a
+   data table is neither read nor built from server-side and is stored for that alone
+   (win% models from 2026-11; before, they stayed digest-only). An object already present is skipped, so a tarball whose
    files have not changed uploads nothing. This happens **before** anything is staged: a row that names
    an object has to be a row whose object is there, or the first derived build
    from it fails with a missing key instead of a reason.
 5. Compare each `(path, sha256)` against `input_data`. Stage the result, keeping
    the bytes of every `letterdist` and `layout` entry, and the object key of
-   every `kwg`, `klv` and `winpct` entry, so confirmation does not have to download again.
+   every other entry, so confirmation does not have to download again.
    A row that names no object — a win% model imported before they were
    stored — is given the key here if it has the same role and digest as a file
    in this tarball, whatever its path, since its object is in the store by now
@@ -2476,7 +2479,7 @@ being able to express once every job depends on the client honouring a protocol,
 so the columns are `NOT NULL` and default to **`0.1.2`**, the same value as the
 server's `MIN_MAGPIE_VERSION`, which `create_job` writes explicitly.
 
-`0.1.2` is the floor; the MAGPIE `main` commit the backend image pins reports `0.1.3`. The version
+`0.1.2` is the floor; the MAGPIE commit the backend image pins reports `0.3.0`. The version
 was incremented through `0.5.1` as birdtest and MAGPIE changed together during
 development and reset to `0.1.0` when the protocol settled; none of those numbers
 shipped. **The version moves with every change that can alter what a task
@@ -3775,7 +3778,11 @@ A simulated position whose player inferred first also carries `inference`
 ```
 
 `leaves` is at most ten, most drawn first, each the tiles the opponent kept,
-written in the job's letter distribution. MAGPIE keeps a list of them only
+written in the job's letter distribution. After an exchange each leave is
+listed and counted once, whatever racks it may have been kept from; a MAGPIE
+before 0.3.0 repeated it for each, with an equity of 0. An inference cut short
+by the player's movegen budget is left out, since it saw only the leaves that
+come first in the alphabet. MAGPIE keeps a list of them only
 when asked to, so autoplay raises each seat's inference `leave_list_capacity`
 to ten (`AUTOPLAY_CAPTURED_INFERENCE_LEAVES`) when it captures positions, and
 leaves it at none otherwise. The server refuses (`plausibility::check_inference`)
@@ -4402,6 +4409,11 @@ MAGPIE's per-player settings, where `N` is 1 or 2:
 | `lamc` | `-lamcN` and the `-lamc*` settings | How the rollouts choose their plays by a learned surrogate. Null for a static player; a simmer states `{"enabled": false}`, or `{"enabled": true, ...}` with every one of its 17 settings (`pool_size`, `keep`, `seed_plays`, `shallow_samples`, `max_rounds`, `stable_rounds`, `explore_share`, `max_universe`, `max_evaluated`, `max_bag`, `num_finalists`, `static_finalists`, `refine`, `skip_twins`, `length_scale`, `ucb_beta`, `features`). Needs MAGPIE 0.2.0 when on |
 | `rlamc` | `-rlamcN` and the `-rlamc*` settings | Recursive LAMC: the rollouts' own decisions made by a nested search. Null for a static player; a simmer states `{"enabled": false}`, or `{"enabled": true, "depth", "pre_endgame", "levels": [...]}` with exactly `depth` levels (1 to 4), each stating `last_ply`, `num_candidates`, `num_samples`, `horizon_plies`, `margin`, `decision_cache`, `search` (`lamc` or `topk`), `pool_size`, `rounds` and `finish`. Needs MAGPIE 0.2.0 when on |
 | `opening_book` | `-book1`/`-book2`, on the book `-obook` loads | The opening book the player opens each game with, by name (`"CSW24"`), or null for none: on a game's first turn, with a full rack on an empty board, the player makes the book's best play for its rack. Stated by every player of every request, but only a games or pairs player may have one (an opening-rack or leave job refuses a book player, and MAGPIE refuses a book in their requests). Its bytes are pinned in `expected_data` (role `book`). Needs MAGPIE 0.2.0 |
+| `play_chooser` | `-pc1`/`-pc2`, but on `movegens_per_move` | `{"book": "CSW24"}` or `{"book": null}`: PlayChooser picks every move, playing the opening book where the worker has it. Absent for every other player. Games and pairs only, as are the four below; MAGPIE 0.3.0 |
+| `inference_steer` | `-isteer`, `-isteerracks`, `-isteerrollouts`, `-isteerbag` | `{"enabled": true, "racks", "rollouts", "max_bag"}`: short simulations sharpen an inference. A simmer's, only with `inference_temperatures`; absent is off |
+| `pat` | `-patN` | The PAT weights a player's plays are ranked with, by name. Absent is none |
+| `inference_temperatures` | `-inftempsN` | The table an inference weighs racks by, in place of its margin. Absent is none |
+| `peg_adjust` | `-pegadjustN` | The table that corrects leave values as the bag runs out. Absent is none |
 
 A player whose `num_plies` is 0 is static: MAGPIE decides whether a player
 simulates on plies alone, and birdtest refuses a config that sets other
@@ -4438,6 +4450,17 @@ margin of 0 and MAGPIE's own record type — so the games executor does not appl
 it. (Until the thirty-third audit's pass 2, job creation refused two margins, a
 refusal over a difference that changed nothing played.)
 
+**A PlayChooser player** (`play_chooser` set) is the third kind, besides a
+simmer and a static player. It has no plies, so it is static by the rule above
+to a MAGPIE older than 0.3.0, which is why its jobs have that floor. MAGPIE's
+PlayChooser decides, move by move, how many plays to simulate and how deep,
+whether to infer first, and which solver to run near the end of the game; the
+request states what it reads (`movegens_per_move`, required, and the win% model,
+utility weights and inference margin) and leaves every setting it decides null.
+Its budget is move generations, not seconds, so a move costs the same work on
+every machine. With several threads its results are still not reproducible from
+the seed, as a solve's are not.
+
 #### Every setting that can change a result, and what fixes it
 
 The argument trace every audit re-ran from both ends — every key the executors
@@ -4461,15 +4484,18 @@ a new MAGPIE setting has a table it visibly is not in.
 | Movegen margin (`-mmargin`) | Yes, for an opening-rack static analysis with an `equity` recorder; games, game pairs and leave generation never read it — autoplay generates with margin 0 | Required per player; reset before every task, and applied only by the opening-rack executor, from its one player |
 | Multi-threading mode (`-mtmode`) | For a simmer: `igp` gives one game's simulation every thread, which makes an iteration-bounded simulation reproducible; `pgp` plays games in parallel | The job's `threading_mode` (`igp` by default, or `pgp`), stated on every games and pairs request. Opening-rack and leave requests state none |
 | Rollout finish (`-sfinish*`), LAMC (`-lamc*`), RLAMC (`-rlamc*`) | For a simmer | `sim_finish`, `lamc` and `rlamc`, null for a static player and stated in full by every simmer; MAGPIE 0.2.0 and later |
-| Static opening (`-apstaticbag`) | Yes: until the bag holds that many tiles or fewer, both players play the top static-equity play | The job's `autoplay_static_bag` (0, never, by default; at most 100), stated on every games and pairs request. Opening-rack and leave requests state none |
+| Static opening (`-apstaticbag`) | Yes: until the bag holds that many tiles or fewer, both players play the top static-equity play | The job's `autoplay_static_bag` (0, never, by default; at most 100), stated on every games and pairs request. Opening-rack and leave requests state none. It comes before PlayChooser, so a job whose static opening covers the first turn is refused with a player that has PlayChooser's opening book, which would never be used |
 | Small plays (`-sp`), heat map | Yes / no | No request field; reset before every task |
 | Seed (`-seed`) | Yes | Required on every request: a games batch steps from it, rack `i` is analysed from `seed + i`, a leave task plays from it |
 | Game pairs (`-gp`) | Yes | From the request for games; a leave task does not reset it and does not need to — `autoplay_leave_gen` never creates a second game runner and forces the divergent report off |
-| PlayChooser (`-pc1`/`-pc2`) | Yes — a different move-selection algorithm | No request field; reset to off (`-1`) before every task |
+| PlayChooser (`-pc1`/`-pc2`) | Yes — a different move-selection algorithm | `play_chooser`, on a budget of `movegens_per_move` rather than `-pc`'s seconds; MAGPIE 0.3.0 and later. Off for every player that does not state it. Its opening book is named, not pinned: a worker without it simulates the first move |
+| Steered inference (`-isteer*`) | For a simmer that infers with temperatures | `inference_steer`, with every setting when on; absent is off, whatever the build's default. PlayChooser steers when it sees fit |
+| PAT weights (`-pat*`), inference temperatures (`-inftemps*`), pre-endgame adjustments (`-pegadjust*`) | Yes, for a simmer or a PlayChooser player | `pat`, `inference_temperatures` and `peg_adjust`, each pinned by digest; absent is none, whatever the worker has installed |
 | Endgame and pre-endgame solving, per player (`-eplies1/2`, `-pegbag1/2`, `-pegtopk1/2`, `-pegstride1/2`, `-pegpess1/2`, `-pegnested1/2`, and the nested schedule `-pegncaps`, `-pegndepth`, `-pegnstrides`) | Yes | `endgame_plies` and `peg_max_bag` required of every player (0 solves nothing), the rest exactly when used; each player's solver settings are reset to off first (`autoplay_solver_settings_set_defaults`), so a contributor's `-eplies1` does not leak in. No time limit applies to a solve |
 | Transposition-table size (`-ttfraction`) | No — how much memory a solve may use, not what it finds | No request field; the task config's default |
 | Sim margin forecast (`-smargin`, `-sm1`/`-sm2`) | Yes, for a simmer — it changes a simulated play's equity and the utility's spread term | No request field; reset to off before every task, per player and run-wide (the run-wide one is what an opening-rack analysis reads) |
-| Overtime penalty and period, the run-wide endgame and pre-endgame settings (`-eplies`, `-etlim`, `-etopk`, and the `-peg*` flags without a player number other than the nested schedule above) | Only through the PlayChooser | Unreachable while it is off; autoplay, `impl_move_gen` and `impl_sim` read none of them |
+| Overtime penalty and period | Only on a PlayChooser clock | Unreachable: a task's PlayChooser has a movegen budget and no clock |
+| The run-wide endgame and pre-endgame settings (`-eplies`, `-etlim`, `-etopk`, and the `-peg*` flags without a player number other than the nested schedule above) | No | Autoplay, `impl_move_gen` and `impl_sim` read none of them, and PlayChooser makes its own |
 | Challenge bonus (`-cb`) | No | Read only by game-history code (GCG import, challenge events) |
 | `maxnumdplays`, `shplies` | Not for what is stored: a simulation's display sort covers every play, and the writers take their caps as arguments from the request. With capture on, autoplay raises a simmer's `num_plays` to `maxnumdplays` | Set from player 1 on a games task; job creation refuses a capture job whose simmers would be raised. Not set on an opening-rack task, where they reach only printing |
 | Leave-generation run shape (`leavegen_max_games`, the rack target, force-draw start, written files) | Yes | Set per task: the request's `num_games`, an unreachable target, the literal `0`, files off |
@@ -5080,6 +5106,20 @@ creation refuses a lower floor, as for the rollout settings. No fixture has a
 book player, since MAGPIE's tests run the fixtures and no test machine holds
 a book.
 
+Five more keys come after `opening_book`, each only on a player that has the
+setting, so that a request without them is what it was before MAGPIE 0.3.0
+(migration `0008_play_chooser.sql`, contract in
+[`play_chooser.rs`](backend/src/play_chooser.rs)): `play_chooser`,
+`inference_steer`, `pat`, `inference_temperatures` and `peg_adjust`. A games or
+pairs job whose players have any needs a floor of 0.3.0, refused below it as for
+the rollout settings; an opening-rack or leave job refuses such a player. A
+PlayChooser player's job is `igp`, since PlayChooser puts all of a task's
+threads on one move. Each table is an `expected_data.files` entry the worker can
+fetch; PlayChooser's book is not one, so a contributor without the 1.3 GB file
+still plays, and simulates the first move. The committed
+[`assignment-games-play-chooser.json`](contract-fixtures/assignment-games-play-chooser.json)
+has a player of each kind that uses them.
+
 `seed` is a **decimal string** on every request, because it is a `uint64` and
 JSON numbers are doubles. Every task states one: games and pairs play their
 batch from it, an opening-rack task analyses rack `i` from `seed + i`, and a
@@ -5289,7 +5329,7 @@ boundary** between two independently released programs:
   `config_contribute_*` functions and birdtest's `routes/worker.rs` agreeing.
   [`contract-fixtures/`](contract-fixtures/) is the cheap version of fixing
   that: one committed example of each message either side has to produce or
-  read (eighteen files; `contract-fixtures/README.md` lists them) — an
+  read (twenty-two files; `contract-fixtures/README.md` lists them) — an
   assignment of each of the four request shapes (games, game pairs, opening
   racks, leave generation) carrying `expected_data`, a new worker's first
   assignment with its issued UUID, the `expected_data` block alone, a
@@ -5842,7 +5882,7 @@ Every action on a job below — allocations, complete, consensus, purge, delete,
 | Method | Path | Description |
 |---|---|---|
 | `GET` | `/api/admin/player-configs` | List all player configurations, as stored (file ids, creator). The public `GET /api/player-configs` and `/:id` serve every setting with files by name, and not who made it. |
-| `POST` | `/api/admin/player-configs` | Create a new player configuration, named as a job is (at most 100 characters, one line, stored trimmed). Refuses what MAGPIE would refuse or cut short: more than 25 plies (`MAX_PLIES`), more than 10 recorded plies (what a captured position keeps), more than 200,000 plays generated (MAGPIE allocates every one up front, and a static player ranking every opening play needs up to some 64,000) or 32,767 recorded (a stored rank is a `SMALLINT`), a margin that is negative, not finite or past MAGPIE's largest equity (2,147,483.645), as well as non-positive counts. A simmer may state `sim_finish`, `lamc` and `rlamc` (see [Task Request Types](#task-request-types)); each left out is written off, and a search turned on with settings left out gets MAGPIE's defaults (`magpie_defaults.rs`), its values held to MAGPIE's CLI bounds (`rollout_search.rs`) with each error on its own field (`lamc.pool_size`, `rlamc.levels[1].search`); with RLAMC on, `min_play_iterations` defaults to 50 rather than 500 (`RLAMC_DEFAULT_SIM_MIN_PLAY_ITERATIONS`). A static player stating any of the three is a `400` on `num_plies`. Any player may state `opening_book: true`, pinning the opening book published for its lexicon (`opening_book.rs`); a lexicon with none is a `400` on `opening_book`. |
+| `POST` | `/api/admin/player-configs` | Create a new player configuration, named as a job is (at most 100 characters, one line, stored trimmed). Refuses what MAGPIE would refuse or cut short: more than 25 plies (`MAX_PLIES`), more than 10 recorded plies (what a captured position keeps), more than 200,000 plays generated (MAGPIE allocates every one up front, and a static player ranking every opening play needs up to some 64,000) or 32,767 recorded (a stored rank is a `SMALLINT`), a margin that is negative, not finite or past MAGPIE's largest equity (2,147,483.645), as well as non-positive counts. A simmer may state `sim_finish`, `lamc` and `rlamc` (see [Task Request Types](#task-request-types)); each left out is written off, and a search turned on with settings left out gets MAGPIE's defaults (`magpie_defaults.rs`), its values held to MAGPIE's CLI bounds (`rollout_search.rs`) with each error on its own field (`lamc.pool_size`, `rlamc.levels[1].search`); with RLAMC on, `min_play_iterations` defaults to 50 rather than 500 (`RLAMC_DEFAULT_SIM_MIN_PLAY_ITERATIONS`). A static player stating any of the three is a `400` on `num_plies`. Any player may state `opening_book: true`, pinning the opening book published for its lexicon (`opening_book.rs`); a lexicon with none is a `400` on `opening_book`. `play_chooser` (`{"book": "CSW24"}`, `{"book": null}`, or `{}` for the lexicon's published book) makes a PlayChooser player, which must state `movegens_per_move` and a win% model, and is refused any setting PlayChooser decides, each on its own field. A simmer or PlayChooser player may name `pat_id`, `inftemp_id` and `pegadjust_id`; PAT weights need the win% model of the lexicon's letter distribution, and temperatures a player that infers. A simmer may state `inference_steer`, which needs temperatures and, where the player has a budget, four times what steering can take (2,640,000 at the defaults). |
 | `GET` | `/api/admin/player-configs/:id` | Get a single player configuration. |
 | `DELETE` | `/api/admin/player-configs/:id` | Delete a player configuration. Rejected if any job, rating pool, rating history or clone references it. |
 | `POST` | `/api/admin/jobs` | Create a new job, with an optional `title` (at most 100 characters, one line; the form asks for it), the job page's heading. A games or pairs job's name, which every list shows and a worker is told, is its title and its players, "{title}: A vs B" ("A vs B" untitled, "A vs A" for self-play); another job's is its title. An optional `max_task_seconds`, 600 to 86,400 (a `400` on the field otherwise), is the job's task time limit; left out, an hour. A games or pairs job names its players as `player_config_ids`: one is self-play, n ≥ 2 (at most 12, none twice) a round robin of C(n, 2) jobs, each titled as given and named for its pairing, created all or none. A games or pairs job may state `threading_mode`, `igp` (the default) or `pgp`, which every task's request carries (see [Task Request Types](#task-request-types)); anything else is a `400` on the field. A games or pairs job may state `autoplay_static_bag`, 0 (the default, never) to 100, carried the same way; another job type stating it, or a value outside that, is a `400` on the field. A job whose bag is above 0, or one of whose players has `sim_finish`, `lamc` or `rlamc` on or an opening book, needs a `min_magpie_version` of at least 0.2.0: a lower one is a `400` on `min_magpie_version` naming what needs it (the form raises the field for it). A player with an opening book is refused in an opening-rack or leave job (a `400` on `player_config_id`), and in a games or pairs job whose letter distribution, board, bingo bonus or variant is not the one its book was made for, or whose other player has another book (MAGPIE plays one book a game). Answers `201` with `{ "jobs": [...] }`, each created job as stored with its `name`. Created inactive at 0% — `PUT /api/admin/jobs/allocations` sets its allocation and starts dispatching work. Refuses a board layout that is not 15×15 (the fleet's MAGPIE builds are 15×15 -- a claim from any other is answered `unsupported_build` -- so every worker would fail every task) and a match-test confidence outside (50, 100) (at 100% the interval never closes). |
@@ -5954,7 +5994,9 @@ the body omits them:
 A job's run-wide MAGPIE settings, `bingo_bonus` and `sim_cutoff`, are optional
 fields of the body: what the body leaves out is written onto the job from
 MAGPIE's defaults at creation, and either way the value is stated on every
-request, for the reason player configs state theirs. Both change results.
+request, for the reason player configs state theirs. Both change results,
+`sim_cutoff` only those of a player that simulates by itself: PlayChooser always
+simulates with none.
 `bingo_bonus` must be between 0 and 500 (the column's CHECK): a negative bonus is
 a typo, not a variant anyone plays, and the plausibility rules' score bounds are
 absolute and assume an ordinary bonus -- real variants use 0 to 50 -- so a bonus
@@ -6128,8 +6170,10 @@ do not exist.
 | `GET` | `/api/jobs/:id` | Job detail, configuration, and aggregate statistics; for a completed job, how it was completed (`completion`: when, whether an admin forced it, and the server's reason — the match test's verdict (`player1_better`, `player2_better`, `inconclusive`), `reached_target` for a games or pairs job without a test, `last generation built`, or none when an opening-rack job's racks ran out). |
 | `GET` | `/api/jobs/:id/results` | Task records for a job, paginated by cursor (`?cursor=`; see [Pagination](#pagination)). `?worker=` filters to one contributor by username or anonymous pseudonym (`anon_id`), resolved to an identity before the job is read; a name that is nobody's is an empty page. `?rack=` is opening-rack jobs only and switches to a single-rack lookup, in one page: every analysis of the rack numbered, each ranked move with its win percentage (`null` for a static analysis) and its first two plies' statistics (`plies`, `[]` for a static one). The analyses' lists share 32,767 moves (what one analysis can record) between them, each cut to its best `32,767 / analyses`: a rack analysed once is listed whole, and a consensus job's hundred analyses of 32,767 moves are not 3.3 million rows from a public route. |
 | `GET` | `/api/jobs/:id/rack-samples` | Up to `?n=` (10 unless given, at most 50) distinct racks an opening-rack job has analysed, drawn at random, public: what the job page offers as "Analysed racks to try". A job of at most 1,000 analyses is read whole and sampled exactly; a larger one is probed — a rack drawn uniformly from the job's rack space, then the first analysed rack at or after it in `position_analysis_records_job_rack_idx (job_id, rack)`, wrapping — four probes a rack asked for, duplicates dropped, never `ORDER BY random()`. Another job type is a `400`. |
-| `GET` | `/api/jobs/:id/positions` | **Signed in.** A games or game-pairs job's captured positions where the player to move held `?rack=` (required), newest first, at most 20 a page by cursor, each with its CGP, game, turn, rack, previous move and ranked moves (each with its win percentage and at most its first two plies' statistics), and its `inference` (`null` when it has none). The rack may be typed in any case and order, a multi-letter tile bracketed or not; it is spelt as MAGPIE spells one (the job's machine-letter order, blanks last) before the lookup, so a rack with a tile the job's distribution lacks finds nothing. No rack, or another job type, is a `400`. |
-| `GET` | `/api/jobs/:id/positions/random` | **Signed in.** One of a games or game-pairs job's captured positions at random, in the same shape, or `null` before it has any. Drawn through two index probes — a random seed's next task (`tasks_seed_unique_idx`), then a random turn of that task (`position_analysis_records_in_game_idx`) — never `ORDER BY random()` over millions of rows; a task with no positions yet is passed over, and after eight such draws the job's newest position is taken. Another job type is a `400`. |
+| `GET` | `/api/jobs/:id/positions` | Public. A games or game-pairs job's captured positions where the player to move held `?rack=` (required), newest first, at most 20 a page by cursor, each with its CGP, game, turn, rack, previous move and ranked moves (each with its win percentage and at most its first two plies' statistics), and its `inference` (`null` when it has none). The rack may be typed in any case and order, a multi-letter tile bracketed or not; it is spelt as MAGPIE spells one (the job's machine-letter order, blanks last) before the lookup, so a rack with a tile the job's distribution lacks finds nothing. No rack, or another job type, is a `400`. |
+| `GET` | `/api/jobs/:id/positions/random` | Public. One of a games or game-pairs job's captured positions at random, in the same shape, or `null` before it has any. Drawn through two index probes — a random seed's next task (`tasks_seed_unique_idx`), then a random turn of that task (`position_analysis_records_in_game_idx`) — never `ORDER BY random()` over millions of rows; a task with no positions yet is passed over, and after eight such draws the job's newest position is taken. Another job type is a `400`. |
+| `GET` | `/api/jobs/:id/games/random` | Public. A saved game of a games or game-pairs job, or a pair, at random, in the shape of the next route, or `null` before the job has saved any. A random task as `/positions/random` draws one, then one of its games. Another job type is a `400`. |
+| `GET` | `/api/jobs/:id/games/:task_id/:game_index` | Public. Every position saved of one game, for a page to step through without asking again: `{task_id, games: [{game_index, positions}]}`, the positions in turn order and as `/positions` shows one, without `partner`, each with its fifteen best moves and the one played. A pairs job's has both of the pair's games, the lower index first. The first position is not turn 0 when the first move came from an opening book. A game nothing was saved of is a `404`, and another job type a `400`. |
 | `GET` | `/api/jobs/:id/board` | What a position is drawn on, public: the job's layout parsed (`start` as `[row, column]`, `squares` row by row — `normal`, `double_letter` … `quadruple_word`, `brick`) and every letter of its distribution in machine-letter order with its blank's spelling and its score. Read from the bytes the job pins, by the same parsers job creation checks them with. |
 | `GET` | `/api/jobs/:id/stream` | SSE stream of live stat updates for a job. Pushes an event after accepted results, coalesced to at most one per `JOB_STATS_CACHE_SECONDS` (an admin's change, a completion or a generation closing at once). |
 | `GET` | `/api/users` | List all registered user accounts with contribution stats. Paginated. |
@@ -6743,7 +6787,9 @@ CREATE TABLE input_data (
     -- Derived from `path` at import and stored because dispatch and the client
     -- protocol address files by (role, name), not by path: MAGPIE resolves a
     -- name through its own data_paths search list.
-    role         TEXT NOT NULL CHECK (role IN ('kwg','klv','winpct','letterdist','layout')),
+    -- The last three, MAGPIE's data tables, since migration 0008.
+    role         TEXT NOT NULL CHECK (role IN ('kwg','klv','winpct','letterdist','layout',
+                                               'pat','inftemp','pegadjust')),
     name         TEXT NOT NULL,          -- 'NWL23', 'winpct', 'english', 'standard15'
     sha256       TEXT NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),
     bytes        BIGINT NOT NULL CHECK (bytes >= 0),
@@ -7238,9 +7284,19 @@ CREATE TABLE player_configs (
     peg_nested_cand_caps   INT[],                     -- per-level candidate caps (-pegncaps)
     peg_nested_max_depth   INT,                       -- nested pegs before a rollout (-pegndepth)
     peg_nested_strides     INT[],                     -- stride per inner bag size 1..4 (-pegnstrides)
+    -- MAGPIE 0.3.0 (migration 0008, play_chooser.rs).
+    play_chooser           JSONB,                     -- {"book": <name or null>}: PlayChooser picks every move
+    inference_steer        JSONB,                     -- a simmer's -isteer: {"enabled": false}, or on with its settings
+    pat_id                 UUID REFERENCES input_data(id), -- PAT weights (-pat1 / -pat2)
+    inftemp_id             UUID REFERENCES input_data(id), -- inference temperatures (-inftemps1 / -inftemps2)
+    pegadjust_id           UUID REFERENCES input_data(id), -- pre-endgame adjustments (-pegadjust1 / -pegadjust2)
     -- SET NULL, like jobs.created_by: a config outlives the admin who made it.
     created_by       UUID REFERENCES users(id) ON DELETE SET NULL,
     created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    -- Since 0008 there is a third arm, PlayChooser's: 0 plies, a win% model,
+    -- an inference margin, utility weights and a movegens_per_move, and no
+    -- other simulation or solver setting; the two here also require
+    -- play_chooser to be NULL.
     -- A player simulates exactly when it has plies (MAGPIE decides on
     -- num_plies > 0). A simmer states every simulation setting, including the
     -- win% model it loads; a static player states none, since nothing reads
@@ -10656,9 +10712,11 @@ says so in its implemented option, rather than being removed.
 **KL-69. What `scripts/restore-job.sh` does not handle.**
 - **Context:** RUNBOOK §2.2's copy-back, a script since the thirty-first audit.
 - **Problem:**
-  - It copies by column position (`SELECT *`, `LIKE`, `INSERT … SELECT *`): a
-    column added in production after the snapshot fails every table, with no
-    documented way out.
+  - It copies by column position (`SELECT *`, `LIKE`, `INSERT … SELECT *`), so
+    the two schemas have to be the same. A snapshot from before a migration is
+    brought up to production's by running the migration files on it (RUNBOOK
+    §2.1 fetches them); one from before 2026-10-13, whose `0001` production no
+    longer has, is not, and one with a migration production lacks is refused.
   - It holds the job's merge lock only while it runs. A leave job stopped
     part-way whose staged rows a merge then folds in reads, on the next run, as
     rows with other contents: it needs §2.0 and a run from the start (the
@@ -10676,12 +10734,13 @@ says so in its implemented option, rather than being removed.
   - The ops shell runs the script as of the last `terraform apply`: one from
     before this audit's second pass cannot restore a deleted job, and the
     RUNBOOK no longer says how to by hand. Apply first.
-- **Options considered:** copy the column list the two schemas share; keep the
+- **Options considered:** copy the column list the two schemas share (a new
+  column then holds its default, not what the migration computed for the rows
+  it found: 0003's runner-up counts, 0005's settings); keep the
   merge lock across runs (a marker the sweep reads); rewrite UUID-shaped text.
-- **Option implemented:** None.
-- **Justification:** A schema change between a snapshot and its restore, a
-  stop and a merge between two runs, and a UUID typed into a reason are each
-  rare, and each fails loudly or harmlessly.
+- **Option implemented:** The migrations run on the snapshot; the rest, none.
+- **Justification:** A stop and a merge between two runs, and a UUID typed into
+  a reason, are each rare, and each fails loudly or harmlessly.
 
 ---
 

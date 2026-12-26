@@ -24,6 +24,7 @@ pub mod magpie;
 pub mod magpie_defaults;
 pub mod models;
 pub mod opening_book;
+pub mod play_chooser;
 pub mod ratelimit;
 pub mod ratings;
 pub mod rollout_search;

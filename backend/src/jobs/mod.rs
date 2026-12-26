@@ -706,7 +706,7 @@ pub(crate) async fn insert_position_analyses(
 
     // What a simming player inferred of the opponent's leave, one row per
     // position that has it; the leaves are at most ten, kept as they came
-    // (checked in `plausibility::check_inference`), most drawn first.
+    // (checked in `plausibility::check_inference`), likeliest first.
     let inferences: Vec<(i64, &InferenceSummary)> = positions
         .iter()
         .zip(&record_ids)
@@ -862,7 +862,7 @@ pub fn input_source(sha256: &str) -> String {
 ///
 /// This is a query, not an inference engine: the job pins its letter
 /// distribution and board, and its players pin their own lexicon, leaves and
-/// win% model, and an opening book if they open with one. Two players on the
+/// win% model and data tables, and an opening book if they open with one. Two players on the
 /// same lexicon contribute one `kwg` entry, not two; a static player
 /// contributes no `winpct` entry at all, because MAGPIE never opens one for
 /// it.
@@ -900,6 +900,9 @@ pub async fn expected_data(
              -- NULL for a static player, which never opens a win% model; it
              -- joins to nothing and so contributes no entry.
              UNION SELECT pc.winpct_id FROM player_configs pc JOIN players p ON p.id = pc.id
+             -- The data tables, likewise.
+             UNION SELECT unnest(ARRAY[pc.pat_id, pc.inftemp_id, pc.pegadjust_id])
+                 FROM player_configs pc JOIN players p ON p.id = pc.id
          )
          SELECT d.role, d.name, d.path, d.sha256, d.tarball_date, d.bytes,
                 (d.content IS NOT NULL OR d.object_key IS NOT NULL) AS served
@@ -913,7 +916,8 @@ pub async fn expected_data(
     // A player's book is pinned on its config, not in `input_data`: the
     // server never holds the bytes (a book is 1.3 GB), so a worker without
     // them has only `download_data.sh --book` to go on, and `sources` is
-    // empty. Only a games or game-pairs player has one (`routes::admin`
+    // empty. (A PlayChooser player's book is its worker's to have or not, and
+    // is not here.) Only a games or game-pairs player has one (`routes::admin`
     // refuses it elsewhere). Two players with the same book state it once.
     let books = sqlx::query_scalar::<_, sqlx::types::Json<crate::opening_book::OpeningBookPin>>(
         "SELECT DISTINCT pc.opening_book

@@ -56,6 +56,11 @@ Each case is selectable with `--cases` (default: every M case):
   as before, the solves needed 24 + 24 x 24 move generators of a pool of 512,
   and magpie exited.
 
+- `M-21` A PlayChooser player and a simmer that steers its inferences, run by a
+  worker with none of the data tables their job pins and no opening book: it
+  fetches the tables, simulates the first move, and what each player searched
+  is stored, its inferences' leaves in order of their share. Skipped below
+  MAGPIE 0.3.0.
 - `M-20` A worker whose letter distribution and leaves are not the ones the
   job pins fetches both from the server, into a directory of its own inside
   its data directory, and plays: its own files are untouched, the fetched
@@ -599,6 +604,48 @@ def solving_player(ctx: Context) -> str:
     })
 
 
+def play_chooser_players(ctx: Context) -> dict:
+    """What MAGPIE 0.3.0 added, on small budgets: a PlayChooser player with
+    every data table and its lexicon's book, against a simmer that infers with
+    temperatures and steers its inferences."""
+    tables = data_tables(ctx)
+    return {
+        "player1_config_id": create_player(ctx, ctx.data, "e2e-play-chooser", {
+            "play_chooser": {"book": published_book(ctx)}, "num_plies": 0,
+            "movegens_per_move": 3_000, "winpct_id": ctx.winpct, "num_plies_recorded": 2,
+            "use_wordmap": False, "use_rit": False, **tables,
+        }),
+        "player2_config_id": create_player(ctx, ctx.data, "e2e-steered", {
+            "recorder_type": "all", "winpct_id": ctx.winpct, "num_plies": 2, "num_plays": 5,
+            "num_plies_recorded": 2, "max_iterations": 50, "stopping_pct": 99,
+            "time_limit_secs": 0, "use_inference": True, "movegens_per_move": 5_000,
+            "inference_steer": {"enabled": True, "racks": 8, "rollouts": 2, "max_bag": 1000},
+            "use_wordmap": False, "use_rit": False, **tables,
+        }),
+    }
+
+
+def data_tables(ctx: Context) -> dict:
+    """The three tables of the lexicon the run plays with, as a create request
+    names them."""
+    rows = ctx.get("/api/admin/input-data", "list input data")
+    kwg = next(row for row in rows if row["id"] == ctx.data["kwg"])
+    ids = {}
+    for role, suffix in (("pat", ""), ("inftemp", "_inftemp"), ("pegadjust", "_pegadjust")):
+        found = [row["id"] for row in rows
+                 if row["role"] == role and row["name"] == kwg["name"] + suffix
+                 and row["tarball_date"] == kwg["tarball_date"]]
+        expect(len(found) == 1, f"{len(found)} {role} tables imported for {kwg['name']}")
+        ids[f"{role}_id"] = found[0]
+    return ids
+
+
+def published_book(ctx: Context) -> Optional[str]:
+    """The book birdtest offers for the lexicon, if any (`opening_book.rs`)."""
+    name = ctx.psql(f"SELECT name FROM input_data WHERE id = '{ctx.data['kwg']}'")
+    return name if name == "CSW24" else None
+
+
 def seats(players: dict) -> dict:
     """A games or pairs body's players, from a player 1 / player 2 pair: the
     two configs, or one named once for a self-play job (the same config
@@ -812,6 +859,14 @@ def fetches_inputs(ctx: Context) -> bool:
     return seed.version_key(magpie_version(ctx)) >= seed.version_key(FETCH_MIN_MAGPIE)
 
 
+# The first that plays PlayChooser players, steered inferences and data tables.
+PLAY_CHOOSER_MIN_MAGPIE = "0.3.0"
+
+
+def plays_play_chooser(ctx: Context) -> bool:
+    return seed.version_key(magpie_version(ctx)) >= seed.version_key(PLAY_CHOOSER_MIN_MAGPIE)
+
+
 def case_missing_data(ctx: Context) -> None:
     """M-5: a worker whose copy of a file differs from the one the job pins,
     and that cannot get the pinned one from the server, declines with
@@ -923,12 +978,14 @@ def case_version_floor(ctx: Context) -> None:
 
     # The real server: a job above this build's version is never handed out.
     # With nothing else active, the answer is a shutdown naming the floor.
+    major, minor, _ = seed.version_key(magpie_version(ctx))
+    above = f"{major}.{minor + 1}.0"
     job_id = create_and_activate(ctx, ctx.data,
-                                 games_body(players, 2, min_magpie_version="0.2.0"))
+                                 games_body(players, 2, min_magpie_version=above))
     worker = Worker(ctx, "m6")
     try:
         output = worker.run(tasks=1, succeed=False)
-        expect("Update MAGPIE to 0.2.0 or newer" in output,
+        expect(f"Update MAGPIE to {above} or newer" in output,
                f"MAGPIE was not told to update:\n{output[-2000:]}")
         expect(claim_states(ctx, job_id) == [], "a job above the worker's version was claimed")
     finally:
@@ -1510,6 +1567,78 @@ def case_best_attempt_tables(ctx: Context) -> None:
             worker.remove()
 
 
+def case_play_chooser(ctx: Context) -> None:
+    """M-21: a PlayChooser player and a simmer that steers its inferences play
+    with the data tables their job pins, by a worker that has none of them and
+    no opening book: it fetches the tables, simulates the first move, and what
+    each player searched is stored."""
+    if not plays_play_chooser(ctx):
+        log(f"M-21: skipped: MAGPIE {magpie_version(ctx)} is older than "
+            f"{PLAY_CHOOSER_MIN_MAGPIE}, the first that plays such a job")
+        return
+    deactivate_everything(ctx)
+    players = play_chooser_players(ctx)
+    tables = ctx.psql(
+        "SELECT DISTINCT path FROM input_data WHERE id IN ("
+        + ",".join(f"'{table}'" for table in data_tables(ctx).values()) + ")").split("\n")
+    job_id = create_and_activate(ctx, ctx.data, games_body(
+        players, 2, capture_positions=True, min_magpie_version=PLAY_CHOOSER_MIN_MAGPIE))
+    worker = Worker(ctx, "m21")
+    try:
+        for inside in tables:
+            (worker.data / inside).unlink()
+        shutil.rmtree(worker.data / "books", ignore_errors=True)
+        output = worker.run(tasks=1)
+        for inside in tables:
+            expect(f"fetched {inside} from the server" in output,
+                   f"no line says {inside} was fetched:\n{output[-3000:]}")
+        if published_book(ctx):
+            expect("will simulate its first moves" in output,
+                   f"no line says the opening book is missing:\n{output[-3000:]}")
+        expect(decline_reasons(ctx, job_id) == [], f"declined: {decline_reasons(ctx, job_id)}")
+
+        # Only PlayChooser solves; the simmer states no solving. Each game's
+        # first move is simulated, by either player, for want of a book.
+        seen = {}
+        for line in ctx.psql("SELECT analysis, COUNT(*) FROM position_analysis_records "
+                             f"WHERE job_id = '{job_id}' GROUP BY 1").split("\n"):
+            analysis, count = line.split("|")
+            seen[analysis] = int(count)
+        expect(seen.get("sim", 0) > 0, f"no position was simulated: {seen}")
+        expect(seen.get("peg", 0) + seen.get("endgame", 0) > 0,
+               f"PlayChooser solved no position: {seen}")
+        first = ctx.psql("SELECT DISTINCT analysis FROM position_analysis_records "
+                         f"WHERE job_id = '{job_id}' AND turn_number = 0")
+        expect(first == "sim", f"the games' first moves, without a book: {first}")
+        moves, plies = (int(n) for n in ctx.psql(
+            "SELECT (SELECT MAX(n) FROM (SELECT COUNT(*) n FROM position_analysis_moves m "
+            "  JOIN position_analysis_records r ON r.id = m.record_id "
+            f" WHERE r.job_id = '{job_id}' GROUP BY m.record_id) a), "
+            "(SELECT MAX(n) FROM (SELECT COUNT(*) n FROM position_analysis_plies p "
+            "  JOIN position_analysis_moves m ON m.id = p.move_id "
+            "  JOIN position_analysis_records r ON r.id = m.record_id "
+            f" WHERE r.job_id = '{job_id}' GROUP BY p.move_id) b)").split("|"))
+        expect(moves <= 5 and plies == 2, f"{moves} moves and {plies} plies kept a position")
+        # Weighted by the temperatures: a share on every leave, in order.
+        inferred, unshared, out_of_order = (int(n) for n in ctx.psql(
+            "SELECT COUNT(*), "
+            " COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM jsonb_array_elements(i.leaves) l "
+            "                                WHERE NOT l ? 'share')), "
+            " COUNT(*) FILTER (WHERE EXISTS (SELECT 1 "
+            "   FROM jsonb_array_elements(i.leaves) WITH ORDINALITY a(l, n) "
+            "   JOIN jsonb_array_elements(i.leaves) WITH ORDINALITY b(l, n) ON b.n = a.n + 1 "
+            "   WHERE (b.l->>'share')::float8 > (a.l->>'share')::float8)) "
+            "FROM position_analysis_inference i JOIN position_analysis_records r "
+            f"ON r.id = i.record_id WHERE r.job_id = '{job_id}'").split("|"))
+        expect(inferred > 0 and unshared == 0 and out_of_order == 0,
+               f"{inferred} inferences, {unshared} without shares, {out_of_order} out of order")
+        log(f"M-21: positions {', '.join(f'{a} {n}' for a, n in sorted(seen.items()))}; "
+            f"{inferred} inferences with shares")
+    finally:
+        delete_job(ctx, job_id)
+        worker.remove()
+
+
 def case_capture(ctx: Context) -> None:
     """Runs one job of each type through the recording proxy."""
     out = ctx.args.capture_out
@@ -1539,6 +1668,10 @@ def case_capture(ctx: Context) -> None:
         one(games_body({"player1_config_id": solver, "player2_config_id": solver}, 2,
                        capture_positions=True), ctx.data)
         expect(worker.uuid() is not None, "the first assignment minted no worker UUID")
+        # The same from a PlayChooser player and a steering simmer, whose
+        # inferences weigh their leaves.
+        one(games_body(play_chooser_players(ctx), 2, capture_positions=True,
+                       min_magpie_version=PLAY_CHOOSER_MIN_MAGPIE), ctx.data)
         # Players with a wordmap, so the assignment pins a derived file, and
         # first divergences kept, so the result carries a pair's two positions.
         # Equity against score: the pairs diverge.
@@ -1608,6 +1741,7 @@ CASES = {
     "M-18": case_movegen_budget,
     "M-19": case_best_attempt_tables,
     "M-20": case_fetched_inputs,
+    "M-21": case_play_chooser,
     "capture": case_capture,
 }
 DEFAULT_CASES = [name for name in CASES if name.startswith("M-")]

@@ -40,6 +40,9 @@ emit fake_worker_games.json --emit-fixture $F/assignment-games.json
 # with inferences on player 1's turns, static ones on player 2's.
 emit fake_worker_games_captured.json --emit-fixture $F/assignment-games.json \
   --override capture_positions=true --override num_games=1 --override player1.use_inference=true
+# A PlayChooser player and a steering simmer, both weighing racks by
+# temperature: every position simulated, every inference with its leaves' shares.
+emit fake_worker_games_play_chooser.json --emit-fixture $F/assignment-games-play-chooser.json
 emit fake_worker_game_pairs.json --emit-fixture $F/assignment-games.json "${PAIRS[@]}"
 # The pairs assignment as captured: two static players keeping first divergences.
 emit fake_worker_game_pairs_divergence.json --emit-fixture $F/assignment-game-pairs.json
