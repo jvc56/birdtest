@@ -418,8 +418,14 @@ Open "dev game pairs (first divergences saved)".
 - [ ] **Do** search the rack on the board, typed in lower case and another
   order. **Expect** "Position 1 with the rack …, newest first" and a pair
   whose first game (or, if only the second holds it, whose second) has that
-  rack -- a pair whose two games both hold it once, not twice; where there are more, **Next** and **Previous** step through
-  them.
+  rack -- a pair whose two games both hold it once, not twice; where there are more, **Next match** and
+  **Previous match** step through them.
+- [ ] **Do** **Random game**, then the four buttons under the search and the
+  left and right arrow keys. **Expect** the game's first turn, "Turn 1 of 24"
+  or however many it has, and each press a turn back or on, or to either end,
+  whose buttons grey out there. **Do** one from a random position. **Expect**
+  "Turn 7" to become "Turn 8 of 24". A job keeping only first divergences has
+  neither the button nor the steps.
 - [ ] **Do** search `QQQQQQQ`. **Expect** "No saved position has the rack
   QQQQQQQ."
 - [ ] **Expect** under the board each player's "Player N", score and (for
@@ -722,6 +728,13 @@ Do this last: it empties the database.
 - [ ] **Do** **Show advanced options**. **Expect** **Wordmap (-w)** and **Rack
   Info Table (-rit)** ticked, with a note that a table costs a contributor
   about 1.9 GB, and no **Word Info Table (-wit)** box (the table is retired).
+- [ ] **Do** `tester-chooser`: choose **PlayChooser**, the win% model
+  `winpct_english`, **Movegens per Move (-mb)** 200,000. **Expect** the
+  simulation, rollout and endgame settings gone from the form, the three
+  **Data Tables** of CSW24 already picked, and it saved and described
+  "PlayChooser, CSW24 opening book if installed · PAT weights, inference
+  temperatures, pre-endgame adjustments · 200,000 movegens a move".
+  **Do** leave the movegens empty. **Expect** the browser to insist on them.
 - [ ] **Do** pair the CSW24 lexicon with the `FRA20` leaves. **Expect** "leaves
   … are not compatible with lexicon …".
 - [ ] **Do** look at **Endgame and Preendgame**. **Expect** **Uses
@@ -1162,6 +1175,8 @@ curl -s "$SITE/api/jobs/$JOB/positions/random" \
   | jq '{game_index, turn_number, rack, position, previous_move, best: .moves[0].move}'
 curl -s "$SITE/api/jobs/$JOB/positions?rack=aeinrst&per_page=5" \
   | jq '.items[] | {game_index, turn_number, rack, best: .moves[0].move}'
+curl -s "$SITE/api/jobs/$JOB/games/random" \
+  | jq '{task_id, games: [.games[] | {game_index, turns: (.positions | length)}]}'
 curl -s "$SITE/api/jobs/$JOB/board" | jq '{start, first_row: .squares[0], letters: .letters[:3]}'
 ```
 

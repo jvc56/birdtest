@@ -2169,6 +2169,39 @@ deployment, which has nothing to go back to: those keep retrying until fixed.
    A waiter gives up after ten minutes, and the health check's grace is as
    long (migrations run inside it): run it again before concluding anything.
 
+### Rolling back past 0008
+
+Migration `0008_play_chooser.sql` (MAGPIE 0.3.0) added PlayChooser players,
+steered inferences and data tables. The previous image runs on that schema and
+can create every kind of player it knew, but it does not know the new settings:
+it would hand out a task of such a job without them, and a MAGPIE 0.3.0 worker
+would play that player with its steering and tables off, or a PlayChooser player
+as a static one, or refuse the task. Before step 2:
+
+1. Find the active jobs whose players use any of it:
+
+   ```sql
+   SELECT j.id, j.job_type, p.name AS player, j.allocation
+     FROM jobs j
+     JOIN (SELECT job_id, unnest(ARRAY[player1_config_id, player2_config_id]) AS config_id FROM job_game_config
+           UNION SELECT job_id, unnest(ARRAY[player1_config_id, player2_config_id]) FROM job_game_pair_config) c
+       ON c.job_id = j.id
+     JOIN player_configs p ON p.id = c.config_id
+    WHERE j.status = 'active'
+      AND (p.play_chooser IS NOT NULL OR p.inference_steer->>'enabled' = 'true'
+           OR p.pat_id IS NOT NULL OR p.inftemp_id IS NOT NULL OR p.pegadjust_id IS NOT NULL);
+   ```
+
+2. Set each to 0% on the admin allocation page, and wait until its page says no
+   task is in progress. The previous image also refuses a PlayChooser player's
+   results, so one still out when it starts is work lost.
+3. Leave them at 0% until the release is forward again.
+
+**Deploying it.** Import the current data tarball once afterwards, whether or
+not it has new files: an import before it skipped the `.pat` files, so until
+then no player can name one, and the other two tables have no bytes for a worker
+to fetch if they were imported before win% models were stored.
+
 Once any job is archived, do not roll back past the release that added
 archiving ("Archiving a job").
 

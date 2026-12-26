@@ -483,8 +483,9 @@ compared" below.
 
 ### What happens, end to end
 
-1. **Import keeps lexica, leaves and win% models.** The tarball import stores
-   every `.kwg`, `.klv2` and win% model in the object store, keyed by SHA-256
+1. **Import keeps lexica, leaves, win% models and data tables.** The tarball
+   import stores every `.kwg`, `.klv2`, win% model, `.pat`, `_inftemp.csv` and
+   `_pegadjust.csv` in the object store, keyed by SHA-256
    (and letter distributions and layouts on their rows), so the server holds
    the exact inputs a job pins. It builds from the first two, and serves any
    of them to a worker whose own copy is not the pinned one
