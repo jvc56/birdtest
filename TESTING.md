@@ -4192,7 +4192,7 @@ request. Server→client fixtures are compared by **field structure, not bytes**
 so fields stay free to move before the first release while a renamed or dropped
 field still fails.
 
-Nineteen fixtures exist, and the set is complete: every message has one. The
+Twenty-two fixtures exist, and the set is complete: every message has one. The
 first nine — an assignment of each original request shape (games, opening
 racks, leave generation), a claim, a decline, and each of the four shutdown
 reasons — were written by hand, and so were `result-games-inference.json`
@@ -4279,9 +4279,12 @@ copy.
   names is a pinned file of that role; and the floor is 0.3.0. No other
   fixture's player has any of the five keys. *(Covered:
   `contract_fixtures::a_play_chooser_assignment_states_its_budget_book_and_tables`.)*
-- `C-17` A result of that assignment, with a PlayChooser player's simulations
-  and inferences whose leaves state their shares. *(Covered:
-  `contract_fixtures::the_play_chooser_results_are_accepted_as_submissions`.)*
+- `C-17` `result-games-play-chooser.json`, captured from the same two kinds of
+  player: PlayChooser's simulations, solves and inferences, whose leaves state
+  their shares, are ones that assignment's players could have sent. *(Covered:
+  `contract_fixtures::the_play_chooser_results_are_accepted_as_submissions`;
+  MAGPIE's `test_the_play_chooser_fixture_is_accepted` reads the assignment and
+  `test_results_carry_every_key_the_server_reads` the result.)*
 - `C-10` `decline-missing-data.json`, a decline naming a file not found and one
   found with other bytes, parses as the body the server takes, with `actual`
   left out reading as its `null`; MAGPIE builds the same body key for key.
@@ -4704,6 +4707,12 @@ surfacing the mismatch as a red build rather than as a dead job in production.
   fetched files have the pinned digests, its own files are untouched, and a
   second run fetches nothing. Skipped below MAGPIE 0.2.0. *(Covered:
   `case_fetched_inputs`.)*
+- `M-21` A PlayChooser player and a simmer that steers its inferences, run by a
+  worker with none of the data tables their job pins and no opening book. It
+  fetches the three tables, says the book is missing and simulates the first
+  move; positions are stored as simulated and solved, at most 5 moves and 2
+  plies each, and every inference's leaves state a share, highest first.
+  Skipped below MAGPIE 0.3.0. *(Covered: `case_play_chooser`.)*
 - `M-6` A worker below the job's version floor never runs the job. The real
   server filters below-floor jobs out before dispatch, so a real worker is told
   `magpie_too_old` and claims nothing; MAGPIE's own `magpie_version` decline

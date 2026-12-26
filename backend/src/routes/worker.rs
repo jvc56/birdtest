@@ -2342,6 +2342,11 @@ mod contract_fixtures {
             },
         });
         check_play_chooser_result(&hand_made.to_string(), "a hand-made result");
+        // And one as MAGPIE 0.3.0 sent it (`e2e_magpie.py --cases capture`).
+        check_play_chooser_result(
+            include_str!("../../../contract-fixtures/result-games-play-chooser.json"),
+            "result-games-play-chooser.json",
+        );
     }
 
     /// C-4: a pairs result carries the pentanomial, and both of its
