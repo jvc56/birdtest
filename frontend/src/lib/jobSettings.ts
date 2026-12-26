@@ -451,7 +451,13 @@ const PLAYER_ROWS: PlayerRowSpec[] = [
   {
     id: 'opening_book',
     label: 'Opening Book',
-    value: (p) => (p.opening_book ? `${p.opening_book.name} (${p.opening_book.release})` : 'none'),
+    // PlayChooser's is not pinned: it plays on without it.
+    value: (p) =>
+      p.play_chooser?.book
+        ? `${p.play_chooser.book} if installed`
+        : p.opening_book
+          ? `${p.opening_book.name} (${p.opening_book.release})`
+          : 'none',
     key: true,
     // Listed only beside a player with one: most never have one.
     when: (p) => p.opening_book !== null

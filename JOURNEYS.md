@@ -8,7 +8,7 @@ should see, including what the site must refuse.
 
 [README.md](README.md) is how to run the site, [PLAN.md](PLAN.md) its design,
 and [TESTING.md](TESTING.md) the automated tests, whose end-to-end suite covers
-a handful of these journeys (`E-1`..`E-18`). This document is the whole
+a handful of these journeys (`E-1`..`E-19`). This document is the whole
 surface, by hand.
 
 ## How to use this document
@@ -725,9 +725,9 @@ Do this last: it empties the database.
   browser to insist on one.
 - [ ] **Do** set Stopping % to 100, then 0. **Expect** the browser to hold the
   form: "Stopping % must be above 0 and below 100."
-- [ ] **Do** **Show advanced options**. **Expect** **Wordmap (-w)** and **Rack
-  Info Table (-rit)** ticked, with a note that a table costs a contributor
-  about 1.9 GB, and no **Word Info Table (-wit)** box (the table is retired).
+- [ ] **Do** **Show advanced options**. **Expect** **Wordmap (-w)**
+  ticked, and no **Rack Info Table (-rit)** or **Word Info Table (-wit)** box
+  (both tables are retired).
 - [ ] **Do** `tester-chooser`: choose **PlayChooser**, the win% model
   `winpct_english`, **Movegens per Move (-mb)** 200,000. **Expect** the
   simulation, rollout and endgame settings gone from the form, the three

@@ -1647,8 +1647,7 @@ async fn in_random_task(
 }
 
 /// One position a games or game-pairs job captured, drawn at random, with its
-/// ranked moves; `null` when the job has captured none. Signed-in users only,
-/// as the search is.
+/// ranked moves; `null` when the job has captured none. Public, as the search is.
 ///
 /// Not `ORDER BY random()`, which reads every position of the job to return
 /// one -- millions, for a job that captures. Two index probes instead: a

@@ -365,6 +365,11 @@ describe('F-SET-1 job settings', () => {
     expect(values('Spread Utility Weight')).toEqual(['0.5', '—']);
     expect(values('Plies Recorded')).toEqual(['2', '—']);
     expect(values('PAT Weights')).toEqual(['CSW24', 'none']);
+    // Beside a player with a pinned book, its own is not "none".
+    const pinned = { ...staticPlayer, opening_book: { name: 'CSW24', release: 'book-CSW24-20261206' } } as PlayerSettings;
+    expect(byLabel(playerRows([chooser, pinned]), 'Opening Book').values).toEqual([
+      'CSW24 if installed', 'CSW24 (book-CSW24-20261206)'
+    ]);
     // With temperatures MAGPIE reads no margin.
     expect(values('Inference Margin')).toEqual(['not used', '—']);
     // A simmer's settings are not listed: no player here has any.

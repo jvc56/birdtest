@@ -2024,7 +2024,8 @@ archive never touched. The script refuses unless production has the job
 began, with the job completed in it and all that the archive's census counted. A
 copy from before a later migration serves, archiving's own included, once §2.1's
 migrations are fetched. The script loads what the archive freed (the analyses,
-standings and requests), then removes the archive's rows in one transaction, so a run stopped part way leaves the job served from the archive and is
+standings and requests), then removes the archive's rows in one transaction,
+so a run stopped part way leaves the job served from the archive and is
 finished by running it again. The objects under `archives/<job>/` stay; remove
 them by hand if wanted. Without `UNARCHIVE=1` the script refuses an archived
 job.

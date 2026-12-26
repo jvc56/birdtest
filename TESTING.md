@@ -4569,10 +4569,10 @@ Two journeys need to read an emailed code, and they do it through
 `MAIL_BACKEND=file`.
 
 **First, shrink the problem.** Only `E-2` (register → confirm → log in) and
-`E-9` (password reset) need a code at all. The other sixteen need none: those
+`E-9` (password reset) need a code at all. The other seventeen need none: those
 that sign in use a *confirmed admin*, which `e2e/run.sh` seeds through
 `scripts/seed.py` before Playwright starts — so those journeys start at login. That turns "how does the browser
-read mail" into a question about two tests rather than eighteen.
+read mail" into a question about two tests rather than nineteen.
 
 **`MAIL_BACKEND=file`** writes one message per file into `MAIL_OUTBOX_DIR`,
 named by timestamp and sanitised recipient
