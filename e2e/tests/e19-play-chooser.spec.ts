@@ -58,9 +58,18 @@ test('E-19: a PlayChooser player is created, given a job and its positions read'
     const select = page.getByLabel(label, { exact: true });
     await select.selectOption((await select.locator('option', { hasText: file }).getAttribute('value'))!);
   }
+  // And lowers it again without the player: no released build may meet it yet.
+  const floor = page.locator('#magpie');
+  await expect(floor).toHaveValue(/^\d/);
+  const siteFloor = await floor.inputValue();
+  expect(siteFloor).not.toBe('0.3.0');
+  await page.getByLabel(chooser, { exact: true }).check();
+  await expect(floor).toHaveValue('0.3.0');
+  await page.getByLabel(chooser, { exact: true }).uncheck();
+  await expect(floor).toHaveValue(siteFloor);
   await page.getByLabel(chooser, { exact: true }).check();
   await page.getByLabel(opponent, { exact: true }).check();
-  await expect(page.locator('#magpie')).toHaveValue('0.3.0');
+  await expect(floor).toHaveValue('0.3.0');
   await page.getByLabel('Games Per Task').fill('2');
   await page.getByLabel('Games To Play').fill('2');
   await page.getByLabel('Position Recorder').check();

@@ -137,3 +137,27 @@ export function neededMagpie(
 export function belowNeeded(floor: string, needed: { version: string } | null): boolean {
   return needed !== null && !versionAtLeast(floor, needed.version);
 }
+
+/** A floor the job form raised: what it was, and what to. */
+export interface RaisedFloor {
+  from: string;
+  to: string;
+}
+
+/**
+ * The job form's floor once what its players need has changed. One that was
+ * raised for the players before goes back first, unless it was edited since:
+ * no worker is offered a job whose floor is above every release. Then it is
+ * raised to what the players need now, when it is older.
+ */
+export function moveFloor(
+  floor: string,
+  raised: RaisedFloor | null,
+  needed: { version: string } | null
+): { floor: string; raised: RaisedFloor | null } {
+  const from = raised && floor === raised.to ? raised.from : floor;
+  if (needed && from && belowNeeded(from, needed)) {
+    return { floor: needed.version, raised: { from, to: needed.version } };
+  }
+  return { floor: from, raised: null };
+}

@@ -4,6 +4,7 @@ import {
   belowNeeded,
   gamesOnlyConflict,
   isStatic,
+  moveFloor,
   neededMagpie,
   playChooserUses,
   playerKind,
@@ -44,6 +45,28 @@ describe('F-PC-1 the oldest MAGPIE a job needs for its players', () => {
     expect(belowNeeded('0.2.0', needed)).toBe(true);
     expect(belowNeeded('0.3.0', needed)).toBe(false);
     expect(belowNeeded('0.1.2', null)).toBe(false);
+  });
+});
+
+describe("F-PC-5 the job form's floor", () => {
+  const [newest, older] = [{ version: '0.3.0' }, { version: '0.2.0' }];
+  it('is raised for the players and goes back without them', () => {
+    const up = moveFloor('0.1.2', null, newest);
+    expect(up).toEqual({ floor: '0.3.0', raised: { from: '0.1.2', to: '0.3.0' } });
+    expect(moveFloor(up.floor, up.raised, null)).toEqual({ floor: '0.1.2', raised: null });
+    // To what the players left need, which goes back to the first floor too.
+    const down = moveFloor(up.floor, up.raised, older);
+    expect(down).toEqual({ floor: '0.2.0', raised: { from: '0.1.2', to: '0.2.0' } });
+    expect(moveFloor(down.floor, down.raised, null).floor).toBe('0.1.2');
+  });
+  it('stays where the admin put it', () => {
+    const { raised } = moveFloor('0.1.2', null, newest);
+    expect(moveFloor('0.4.0', raised, null)).toEqual({ floor: '0.4.0', raised: null });
+    expect(moveFloor('0.4.0', null, newest)).toEqual({ floor: '0.4.0', raised: null });
+    expect(moveFloor('0.3.0', null, null)).toEqual({ floor: '0.3.0', raised: null });
+  });
+  it('leaves a floor not filled in alone', () => {
+    expect(moveFloor('', null, newest)).toEqual({ floor: '', raised: null });
   });
 });
 

@@ -73,7 +73,7 @@ at tier 5 names a symptom.
 | 2 Integration | 186 | `backend/tests/`: `leave_gen.rs` (34), `ratings.rs` (33), `scheduler.rs` (19), `jobs.rs` (20), `stats.rs` (19), `input_data.rs` (14), `derived.rs` (9), `leave_generation.rs` (8), `exports.rs` (16), `submissions.rs` (6), `artifacts.rs` (5), `audit.rs` (3) |
 | 3 API | 263 | `backend/tests/`: `worker_api.rs` (52), `admin_api.rs` (59), `auth_routes.rs` (28), `worker_routes.rs` (24), `boundaries.rs` (18), `public_api.rs` (24), `admin_routes.rs` (16), `authz.rs` (7), `account.rs` (10), `auth_api.rs` (5), `finish.rs` (9), `fake_worker.rs` (1), `play_chooser.rs` (10) |
 | 4 Contract | 23 | `routes::worker::contract_fixtures`, over 22 fixtures; MAGPIE checks its half in `test/contribute_test.c` |
-| 5 End-to-end | 25 | Playwright journeys `E-1`..`E-19` (`E-11` and `E-12` in three tests each, `E-10` and `E-18` in two each) in `e2e/tests/*.spec.ts`, plus the `admin.setup.ts` sign-in they share; run by `e2e/run.sh` |
+| 5 End-to-end | 26 | Playwright journeys `E-1`..`E-19` (`E-12` in four tests, `E-11` in three, `E-10` and `E-18` in two each) in `e2e/tests/*.spec.ts`, plus the `admin.setup.ts` sign-in they share; run by `e2e/run.sh` |
 | 6 MAGPIE smoke | 20 cases + 14 | `scripts/e2e_magpie.py`'s cases `M-1`..`M-7`, `M-9`..`M-21` against a real `magpie contribute` (natively via `scripts/e2e_magpie_native.sh`, or the nightly compose job); and 14 opt-in `#[ignore]` Rust tests that run the server's own MAGPIE (`MAGPIE_BIN`): `magpie_smoke.rs` (4), `magpie_leave.rs` (7), `magpie_routes.rs` (3) |
 
 The tier-2/3 split is by the ids a file proves; many tier-2 files also drive
@@ -1244,6 +1244,9 @@ Each entry's tests are the `describe` block named for its id.
 - `F-PC-3` The tables that go with a player's files are the PAT weights and
   pre-endgame adjustments of its lexicon and the temperatures of its leaves,
   the newest import of each, or none. *(Covered: `playChooser.test.ts`.)*
+- `F-PC-5` The job form's floor is raised for the players chosen, goes back
+  when they are not, and stays where the admin put it. *(Covered:
+  `playChooser.test.ts`.)*
 - `F-PC-4` The budget the form asks for steering is the server's. *(Covered:
   `playChooser.test.ts`.)*
 
@@ -4508,7 +4511,9 @@ admin in once and the admin journeys reuse its storage state.
   through it on that one request, each end's buttons disabled there; from a
   random position the first step fetches its game; an arrow in the rack box
   moves the cursor. `E-12b`: at phone width the board fits the screen, nothing
-  scrolls sideways, and the rack tiles stay square. *(Covered: `e12-saved-positions.spec.ts`, three tests; the
+  scrolls sideways, and the rack tiles stay square. `E-12d`: a rack that only the
+  second game of a pair holds is shown on that game's board. *(Covered:
+  `e12-saved-positions.spec.ts`, four tests; the
   fake workers play synthetic games whose positions are real boards.)*
 - `E-13` An opening-rack job's page offers ten racks it has analysed under the
   search, and clicking one looks it up: a static player's, so its moves show
@@ -4554,7 +4559,7 @@ admin in once and the admin journeys reuse its storage state.
   are tier 3's, `I-OR-EDIT-1`, `-2`.)*
 - `E-19` A PlayChooser player from the form to its games: the form drops a
   simmer's search settings and asks for a budget; a job with the player and a
-  static one is raised to MAGPIE 0.3.0; and stepping through one of its games
+  static one is raised to MAGPIE 0.3.0, and back without the player; and stepping through one of its games
   shows a Win % on the PlayChooser player's turns and none on the other's.
   *(Covered: `e19-play-chooser.spec.ts`.)*
 

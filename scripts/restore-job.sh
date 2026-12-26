@@ -54,8 +54,8 @@
 # missing from production. They are part of every run, not only the first, so a
 # run stopped after the jobs row resumes with the rest.
 # A scratch copy from before a migration serves: a column it lacks is said and
-# gets its default. (The restored rows are not migrated otherwise: what a
-# migration wrote into the rows of its day, they do not get.)
+# gets its default, or for a simming player what the migration gave it (see
+# ADJUST, which a migration that fills in a column it adds must join).
 # While it loads it holds the job's merge lock, so the half-hourly merge cannot
 # fold restored staged rows into restored progress rows mid-run.
 #
@@ -115,8 +115,15 @@ archive=$(sql "$DATABASE_URL" "SELECT coalesce((SELECT state FROM job_archives W
   || { echo "stopped: cannot read the job's archive in production" >&2; exit 1; }
 if [[ "$unarchive" == 1 ]]; then
   [[ "$archive" == archived ]] || { echo "stopped: UNARCHIVE=1 is for an archived job, and job $job's archive in production is '$archive' (one still freeing is waited for: its next batch would delete what this loads)" >&2; exit 1; }
-  then_=$(sql "$SCRATCH_URL" "SELECT coalesce((SELECT state FROM job_archives WHERE job_id = '$job'), 'none')") \
-    || { echo "stopped: cannot read the job's archive in the scratch copy" >&2; exit 1; }
+  # A copy from before archiving existed (migration 0007) has no such table, and
+  # is from before the archive.
+  unknown=$(sql "$SCRATCH_URL" "SELECT to_regclass('job_archives') IS NULL") \
+    || { echo "stopped: cannot read the scratch copy" >&2; exit 1; }
+  then_=none
+  if [[ "$unknown" == f ]]; then
+    then_=$(sql "$SCRATCH_URL" "SELECT coalesce((SELECT state FROM job_archives WHERE job_id = '$job'), 'none')") \
+      || { echo "stopped: cannot read the job's archive in the scratch copy" >&2; exit 1; }
+  fi
   case "$then_" in
     none|building|serving|failed) ;;
     *) echo "stopped: the scratch copy was taken after the archive began freeing job $job's rows (its archive is '$then_' there); use a dump from before" >&2; exit 1 ;;
@@ -177,10 +184,16 @@ PRELUDE=(
 # Changes to a table's rows before they go in: the job comes back inactive at
 # 0% (a restored job dispatching before its counters are repaired is what §2.0
 # prevents; the schema holds an inactive job at 0%), and a reference to an account deleted since is cleared.
+# A simming player from before migration 0005 or 0008 gets what they gave every
+# simmer there was: each setting they added, stated and off.
 declare -A ADJUST=(
   [input_data]="UPDATE restoring r SET imported_by = NULL WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.id = r.imported_by);"
   [player_configs]="UPDATE restoring r SET created_by = NULL WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.id = r.created_by);
-                    UPDATE restoring r SET cloned_from_id = NULL WHERE NOT EXISTS (SELECT 1 FROM player_configs p WHERE p.id = r.cloned_from_id) AND NOT EXISTS (SELECT 1 FROM restoring c WHERE c.id = r.cloned_from_id);"
+                    UPDATE restoring r SET cloned_from_id = NULL WHERE NOT EXISTS (SELECT 1 FROM player_configs p WHERE p.id = r.cloned_from_id) AND NOT EXISTS (SELECT 1 FROM restoring c WHERE c.id = r.cloned_from_id);
+                    UPDATE restoring SET sim_finish = coalesce(sim_finish, false),
+                           lamc = coalesce(lamc, '{\"enabled\": false}'), rlamc = coalesce(rlamc, '{\"enabled\": false}'),
+                           inference_steer = coalesce(inference_steer, '{\"enabled\": false}')
+                     WHERE num_plies > 0;"
   [jobs]="UPDATE restoring SET status = 'inactive', allocation = 0; UPDATE restoring r SET created_by = NULL WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.id = r.created_by);"
 )
 # Rows whose production copy may rightly differ from the dump -- shared rows
@@ -218,25 +231,25 @@ columns_of() {
   sql "$1" "SELECT string_agg(quote_ident(attname), ',' ORDER BY attnum) FROM pg_attribute
              WHERE attrelid = '$2'::regclass AND attnum > 0 AND NOT attisdropped"
 }
-declare -A COLUMNS=()
+declare -A table_columns=()
 
 rm -rf "${work:?}"/*
 for entry in "${TABLES[@]}"; do
   table=${entry%%|*} filter=${entry#*|}
-  COLUMNS[$table]=$(columns_of "$SCRATCH_URL" "$table") && [[ -n "${COLUMNS[$table]}" ]] \
+  table_columns[$table]=$(columns_of "$SCRATCH_URL" "$table") && [[ -n "${table_columns[$table]}" ]] \
     || { echo "stopped: could not read $table's columns in the scratch copy" >&2; exit 1; }
   now=$(columns_of "$DATABASE_URL" "$table") && [[ -n "$now" ]] \
     || { echo "stopped: could not read $table's columns in production" >&2; exit 1; }
-  for column in ${COLUMNS[$table]//,/ }; do
+  for column in ${table_columns[$table]//,/ }; do
     [[ ",$now," == *",$column,"* ]] \
       || { echo "stopped: the scratch copy's $table has a column production does not, $column: its values would be lost" >&2; exit 1; }
   done
   for column in ${now//,/ }; do
-    [[ ",${COLUMNS[$table]}," == *",$column,"* ]] \
+    [[ ",${table_columns[$table]}," == *",$column,"* ]] \
       || echo "$table.$column is newer than the scratch copy: its rows get the default"
   done
   psql "$SCRATCH_URL" -X -q -v ON_ERROR_STOP=1 -c \
-    "COPY (SELECT ${COLUMNS[$table]} FROM $table WHERE $filter) TO STDOUT" > "$work/$table" \
+    "COPY (SELECT ${table_columns[$table]} FROM $table WHERE $filter) TO STDOUT" > "$work/$table" \
     || { echo "stopped: could not dump $table from the scratch copy" >&2; exit 1; }
 done
 du -ch "$work"/* | sort -h | tail -6   # the job's own rows, largest last
@@ -279,7 +292,7 @@ for entry in "${TABLES[@]}"; do
       WHERE i.indrelid = '$table'::regclass AND i.indisprimary") \
     || { echo "stopped: could not read $table's primary key" >&2; exit 1; }
   [[ -n "$key" ]] || { echo "stopped: $table has no primary key to check its rows by" >&2; exit 1; }
-  columns=${COLUMNS[$table]}
+  columns=${table_columns[$table]}
   t_row="t.${columns//,/, t.}" r_row="r.${columns//,/, r.}"
   t_key="t.${key//,/, t.}" r_key="r.${key//,/, r.}" first=${key%%,*}
   by_key_only=false

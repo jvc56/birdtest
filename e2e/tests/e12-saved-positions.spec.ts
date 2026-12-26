@@ -215,3 +215,40 @@ test('E-12b: the board fits a phone', async ({ browser }) => {
   expect(Math.abs(tile.width - tile.height), `${tile.width} x ${tile.height}`).toBeLessThan(1);
   await phone.close();
 });
+
+/**
+ * E-12d: a rack that only a pair's second game holds is found on that game's
+ * board, not on the first's beside it.
+ */
+test("E-12d: a rack search of a pairs job shows the game that holds the rack", async ({ page, request }) => {
+  const suffix = crypto.randomUUID().slice(0, 8);
+  const [a, b] = [`e12d-a-${suffix}`, `e12d-b-${suffix}`];
+  const players = [await api.createStaticConfig(a, 'equity'), await api.createStaticConfig(b, 'score')];
+  const pairsJob = await api.activeJob(
+    {
+      job_type: 'game_pairs',
+      title: `e12d pairs ${suffix}`,
+      player_config_ids: players,
+      pairs_per_batch: 1,
+      max_pairs: 1,
+      capture_positions: true
+    },
+    10
+  );
+  await waitUntilSettled(request, pairsJob);
+
+  const found = await request.get(`/api/jobs/${pairsJob}/games/random`);
+  const { games } = (await found.json()) as { games: { game_index: number; positions: { rack: string }[] }[] };
+  const [first, second] = [...games].sort((x, y) => x.game_index - y.game_index);
+  const inFirst = new Set(first.positions.map((p) => p.rack));
+  // Beside a turn of the first game, whose board would otherwise be shown.
+  const rack = second.positions.slice(0, first.positions.length).find((p) => !inFirst.has(p.rack))!.rack;
+
+  await page.goto(`/jobs/${pairsJob}`);
+  await expect(page.getByTestId('saved-pair')).toBeVisible();
+  await page.getByLabel('Rack').fill(rack);
+  await page.getByRole('button', { name: 'Search' }).click();
+  await expect(page.getByText(`Position 1 with the rack ${rack}`)).toBeVisible();
+  await expect(page.getByTestId('position-rack')).toHaveText(rack);
+  await expect(page.getByTestId('pair-toggle').nth(1)).toHaveAttribute('aria-pressed', 'true');
+});

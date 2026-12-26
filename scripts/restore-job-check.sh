@@ -21,9 +21,10 @@
 #   - a deleted job comes back whole: its jobs row (inactive), its config, and
 #     the player configs and input data deleted with it, a PlayChooser
 #     player's data tables among them;
-#   - a job comes back whole from a copy taken before migration 0008, whose
-#     player configs lack its columns, and one with a column production lacks
-#     is refused;
+#   - a job comes back whole from a copy taken before migration 0005, whose
+#     simming player lacks the settings 0005 and 0008 require of one, and is
+#     unarchived from it, though it has no archive tables; and a copy with a
+#     column production lacks is refused;
 #   - COPYBACK_DUMP_ONLY loads nothing;
 #   - a row production holds under a restored row's key with other contents --
 #     a generation re-seeded because §2.0 was skipped -- stops it, with that
@@ -401,7 +402,7 @@ done
 echo "-- a job comes back from a copy older than the schema, the new columns at their defaults"
 psql_ -d postgres -c "CREATE DATABASE $OLD" >/dev/null
 for migration in "$HERE"/../backend/migrations/*.sql; do
-  if [[ "$(basename "$migration")" < 0008 ]]; then cat "$migration"; fi
+  if [[ "$(basename "$migration")" < 0005 ]]; then cat "$migration"; fi
 done | psql_ -d "$OLD" >/dev/null
 OLDER=00000000-0000-0000-0000-000000000011
 psql_ -d "$OLD" <<SQL
@@ -416,13 +417,11 @@ VALUES ('00000000-0000-0000-0000-000000000023', 'lexica/OLDER.kwg', 'kwg', 'OLDE
 INSERT INTO player_configs (id, name, recorder_type, sort_strategy, kwg_id, klv_id, winpct_id, num_plies, num_plays,
                             num_plies_recorded, num_plays_recorded, use_wordmap, use_rit, use_wit, movegen_margin,
                             max_iterations, stopping_pct, use_inference, time_limit_secs, min_play_iterations, threshold,
-                            sampling_rule, inference_margin, utility_w_winpct, utility_w_spread, utility_spread_scale,
-                            sim_finish, lamc, rlamc)
+                            sampling_rule, inference_margin, utility_w_winpct, utility_w_spread, utility_spread_scale)
 VALUES ('00000000-0000-0000-0000-000000000026', 'older-simmer', 'best', 'equity',
         '00000000-0000-0000-0000-000000000023', '00000000-0000-0000-0000-000000000024',
         '00000000-0000-0000-0000-000000000025', 2, 15, 2, 10, false, false, false, 5,
-        1000, 99, false, 0, 50, 'gk16', 'top_two', 5, 1, 0.5, 100,
-        false, '{"enabled": false}', '{"enabled": false}');
+        1000, 99, false, 0, 50, 'gk16', 'top_two', 5, 1, 0.5, 100);
 INSERT INTO jobs (id, job_type, status, allocation, variant, letterdist_id, layout_id, bingo_bonus, sim_cutoff)
 VALUES ('$OLDER', 'games', 'inactive', 0, 'classic', '00000000-0000-0000-0000-000000000021',
         '00000000-0000-0000-0000-000000000022', 50, 0.1);
@@ -439,12 +438,27 @@ out=$(restore "$OLDER" SCRATCH_URL="$OLD_URL") || fail "the restore from an olde
 [[ "$(val "$PROD" "SELECT count(*) FROM job_game_config c JOIN player_configs p ON p.id = c.player1_config_id
                     JOIN input_data w ON w.id = p.winpct_id
                     WHERE c.job_id = '$OLDER' AND p.name = 'older-simmer' AND p.play_chooser IS NULL
-                      AND p.inference_steer IS NULL AND p.pat_id IS NULL")" == 1 ]] \
+                      AND p.inference_steer = '{\"enabled\": false}' AND p.lamc = '{\"enabled\": false}'
+                      AND p.rlamc = '{\"enabled\": false}' AND NOT p.sim_finish AND p.pat_id IS NULL")" == 1 ]] \
   || fail "its player did not come back as it was"
 out=$(restore "$OLDER" SCRATCH_URL="$OLD_URL") || fail "loading an older copy again failed: $(tail -5 <<<"$out")"
 [[ "$out" == *"tasks: 5 rows, 0 loaded now, 5 already there as dumped"* ]] || fail "loading an older copy again changed something: $out"
 
+echo "-- an archived job is unarchived from a copy taken before there were archives"
+psql_ -d "$PROD" <<SQL
+UPDATE jobs SET status = 'completed' WHERE id = '$OLDER';
+INSERT INTO job_archives (job_id, state, attempt, results_key, search_key, search_blocks)
+VALUES ('$OLDER', 'archived', gen_random_uuid(), 'a', 'b', 1);
+DELETE FROM tasks WHERE job_id = '$OLDER';
+SQL
+out=$(restore "$OLDER" UNARCHIVE=1 SCRATCH_URL="$OLD_URL") || fail "the unarchive from an older copy failed: $(tail -5 <<<"$out")"
+[[ "$out" == *"restored and unarchived"* ]] || fail "unexpected summary: $out"
+[[ "$(digest "$PROD" "$OLDER")" == "$want_older" ]] || fail "the older copy's rows came back different: $out"
+[[ "$(val "$PROD" "SELECT status || ' ' || (SELECT count(*) FROM job_archives WHERE job_id = '$OLDER') FROM jobs WHERE id = '$OLDER'")" == "completed 0" ]] \
+  || fail "the job is not completed, or is still archived"
+
 echo "-- a copy with a column production lacks is refused"
+psql_ -d "$PROD" -c "UPDATE jobs SET status = 'inactive' WHERE id = '$OLDER'" >/dev/null
 psql_ -d postgres -c "CREATE DATABASE $NEWER TEMPLATE $OLD" >/dev/null
 psql_ -d "$NEWER" -c "ALTER TABLE tasks ADD COLUMN gone INT" >/dev/null
 if out=$(restore "$OLDER" SCRATCH_URL="postgresql:///$NEWER?user=$PGUSER_"); then fail "dropped a column's values: $out"; fi

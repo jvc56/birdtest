@@ -17,7 +17,15 @@
     MAX_AUTOPLAY_STATIC_BAG,
     ROLLOUT_MIN_MAGPIE
   } from '$lib/rolloutSearch';
-  import { belowNeeded, gamesOnlyConflict, isStatic, neededMagpie, playerKind } from '$lib/playChooser';
+  import {
+    belowNeeded,
+    gamesOnlyConflict,
+    isStatic,
+    moveFloor,
+    neededMagpie,
+    playerKind,
+    type RaisedFloor
+  } from '$lib/playChooser';
 
   let configs: PlayerConfig[] = [];
   let files: InputData[] = [];
@@ -157,18 +165,12 @@
           roundRobin ? autoplayStaticBag || 0 : 0
         );
   let raisedFor: string | null = null;
-  // The floor before it was raised, and what to: it goes back when nothing
-  // needs the raise any more, unless it was edited since. No worker is offered
-  // a job whose floor is above every release.
-  let raised: { from: string; to: string } | null = null;
+  let raised: RaisedFloor | null = null;
   $: if ((needed?.reason ?? null) !== raisedFor) {
     raisedFor = needed?.reason ?? null;
-    if (raised && minMagpieVersion === raised.to) minMagpieVersion = raised.from;
-    raised = null;
-    if (needed && minMagpieVersion && belowNeeded(minMagpieVersion, needed)) {
-      raised = { from: minMagpieVersion, to: needed.version };
-      minMagpieVersion = needed.version;
-    }
+    ({ floor: minMagpieVersion, raised } = moveFloor(minMagpieVersion, raised, needed));
+    // Which can be below what analysing a rack more than once needs.
+    if (jobType === 'opening_rack' && !selectedStatic) raiseFloorFor(maxResults);
   }
   $: neededProblem =
     needed && /^\d+\.\d+(\.\d+)?$/.test(minMagpieVersion.trim()) && belowNeeded(minMagpieVersion, needed)

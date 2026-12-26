@@ -2007,8 +2007,8 @@ tail -f /tmp/restore-job.log   # ends "restored and unarchived", or "stopped: �
 Skip §2.0 and §2.3–2.5: the job stays completed with its counters, which the
 archive never touched. The script refuses unless production has the job
 `archived` (not still freeing) and the scratch copy is from before freeing
-began. A copy from before a later migration serves: the script names the columns
-it lacks, and they get their defaults. It loads the rows, then removes the archive's rows in one transaction,
+began. A copy from before a later migration serves, archiving's own included: the
+script names the columns it lacks, and fills them in. It loads the rows, then removes the archive's rows in one transaction,
 so a run stopped part way leaves the job served from the archive and is
 finished by running it again. The objects under `archives/<job>/` stay; remove
 them by hand if wanted. Without `UNARCHIVE=1` the script refuses an archived
