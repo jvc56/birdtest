@@ -157,9 +157,16 @@
           roundRobin ? autoplayStaticBag || 0 : 0
         );
   let raisedFor: string | null = null;
+  // The floor before it was raised, and what to: it goes back when nothing
+  // needs the raise any more, unless it was edited since. No worker is offered
+  // a job whose floor is above every release.
+  let raised: { from: string; to: string } | null = null;
   $: if ((needed?.reason ?? null) !== raisedFor) {
     raisedFor = needed?.reason ?? null;
+    if (raised && minMagpieVersion === raised.to) minMagpieVersion = raised.from;
+    raised = null;
     if (needed && minMagpieVersion && belowNeeded(minMagpieVersion, needed)) {
+      raised = { from: minMagpieVersion, to: needed.version };
       minMagpieVersion = needed.version;
     }
   }

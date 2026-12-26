@@ -71,6 +71,9 @@
   // only with them.
   $: usesTemperatures = (chooses || (simming && useInference)) && inftempId !== '';
   let steerOn = false;
+  // Neither stays chosen, greyed out, for a player that would be made without it.
+  $: if (simming && !useInference) inftempId = '';
+  $: if (simming && !usesTemperatures) steerOn = false;
   let steerNumbers: Record<string, number | '' | null> = Object.fromEntries(STEER_NUMBERS.map((f) => [f.key, '']));
   $: steers = simming && steerOn && usesTemperatures;
   $: steerBudget = steerLeastBudget(optionalNumber(steerNumbers.racks), optionalNumber(steerNumbers.rollouts));
@@ -613,7 +616,7 @@
           <p class="mt-1 text-xs text-muted-foreground">Corrects leave values as the bag runs out.</p>
         </div>
         <div>
-          <label class="label" for="inftemp">Inference Temperatures (-inftemp)</label>
+          <label class="label" for="inftemp">Inference Temperatures (-inftemps)</label>
           <select id="inftemp" class="input" bind:value={inftempId} disabled={simming && !useInference}>
             <option value="">none</option>
             {#each inftemps as file}<option value={file.id}>{label(file)}</option>{/each}

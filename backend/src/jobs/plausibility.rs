@@ -174,6 +174,10 @@ pub fn check_rack(rack: &str, context: &str) -> AppResult<()> {
 /// The most inferred leaves a position keeps (MAGPIE's
 /// `AUTOPLAY_CAPTURED_INFERENCE_LEAVES`).
 pub const MAX_INFERRED_LEAVES: usize = 10;
+/// How far over 1 an inference's listed shares may sum. MAGPIE writes each to
+/// six decimals, so up to 5e-7 too high, and ten of them 5e-6: a list of every
+/// leave found often does sum to just over 1. This is twice that.
+const SHARE_ROUNDING: f64 = 1e-5;
 
 /// What a position says was inferred of the opponent's leave: only for a
 /// simulated position with a previous move to infer from (MAGPIE infers for a
@@ -246,8 +250,7 @@ pub fn check_inference(
                 return refuse(format!("inferred leave {:?} has a share of {share}, not from 0 to 1", leave.leave));
             }
             total_share += share;
-            // Room for the rounding of ten numbers written as text.
-            if share > previous_share || total_share > 1.0 + 1e-6 {
+            if share > previous_share || total_share > 1.0 + SHARE_ROUNDING {
                 return refuse(format!(
                     "inferred leave {:?} has a share of {share}, out of order or more than is left",
                     leave.leave
@@ -1078,8 +1081,12 @@ mod tests {
         assert!(check(&[(5, Some(0.5)), (20, Some(0.25)), (1, Some(0.25))]).is_ok());
         assert!(check(&[(5, Some(1.0))]).is_ok());
         assert!(check(&[(5, Some(0.0))]).is_ok(), "rounded to nothing");
-        // Ten that sum to one, as they come out of ten roundings.
-        assert!(check(&[(5, Some(0.1 + 1e-9)); 10]).is_ok());
+        // Every leave found, so they sum to one, each as MAGPIE writes it: to
+        // six decimals, which rounds six even shares up, and can round up ten.
+        assert!(check(&[(5, Some(0.166667)); 6]).is_ok());
+        assert!(check(&[(5, Some(0.500001)), (5, Some(0.25)), (5, Some(0.25))]).is_ok());
+        assert!(check(&[(5, Some(0.1 + 5e-7)); 10]).is_ok());
+        assert!(check(&[(5, Some(0.10001)); 10]).is_err(), "more than rounding adds");
 
         assert!(check(&[(20, Some(0.25)), (5, Some(0.5))]).is_err(), "out of order");
         assert!(check(&[(20, Some(0.6)), (5, Some(0.6))]).is_err(), "more than all of it");

@@ -53,6 +53,9 @@
 # rows, player configs, jobs row (made inactive) and config row it needs are
 # missing from production. They are part of every run, not only the first, so a
 # run stopped after the jobs row resumes with the rest.
+# A scratch copy from before a migration serves: a column it lacks is said and
+# gets its default. (The restored rows are not migrated otherwise: what a
+# migration wrote into the rows of its day, they do not get.)
 # While it loads it holds the job's merge lock, so the half-hourly merge cannot
 # fold restored staged rows into restored progress rows mid-run.
 #
@@ -156,7 +159,9 @@ PLAYERS="SELECT unnest(ARRAY[player1_config_id, player2_config_id]) FROM job_gam
          UNION SELECT player_config_id FROM job_opening_rack_config WHERE job_id = '$job'
          UNION SELECT player_config_id FROM job_leave_config WHERE job_id = '$job'"
 INPUTS="SELECT letterdist_id FROM jobs WHERE id = '$job' UNION SELECT layout_id FROM jobs WHERE id = '$job'
-        UNION SELECT unnest(ARRAY[kwg_id, klv_id, winpct_id, pat_id, inftemp_id, pegadjust_id]) FROM player_configs WHERE id IN ($PLAYERS)"
+        UNION SELECT (to_jsonb(p) ->> c)::uuid FROM player_configs p,
+              unnest(ARRAY['kwg_id', 'klv_id', 'winpct_id', 'pat_id', 'inftemp_id', 'pegadjust_id']) c
+              WHERE p.id IN ($PLAYERS)"
 
 # What a deleted job needs back before its rows: what it names first, then the
 # job, then its config. For a purged job all of it is there, and nothing loads.
@@ -207,11 +212,31 @@ TABLES=(
   "leave_generation_transitions|job_id = '$job'"
 )
 
+# The columns the scratch copy has, in its order: a copy from before a migration
+# lacks the ones it added, and they take their defaults in production.
+columns_of() {
+  sql "$1" "SELECT string_agg(quote_ident(attname), ',' ORDER BY attnum) FROM pg_attribute
+             WHERE attrelid = '$2'::regclass AND attnum > 0 AND NOT attisdropped"
+}
+declare -A COLUMNS=()
+
 rm -rf "${work:?}"/*
 for entry in "${TABLES[@]}"; do
   table=${entry%%|*} filter=${entry#*|}
+  COLUMNS[$table]=$(columns_of "$SCRATCH_URL" "$table") && [[ -n "${COLUMNS[$table]}" ]] \
+    || { echo "stopped: could not read $table's columns in the scratch copy" >&2; exit 1; }
+  now=$(columns_of "$DATABASE_URL" "$table") && [[ -n "$now" ]] \
+    || { echo "stopped: could not read $table's columns in production" >&2; exit 1; }
+  for column in ${COLUMNS[$table]//,/ }; do
+    [[ ",$now," == *",$column,"* ]] \
+      || { echo "stopped: the scratch copy's $table has a column production does not, $column: its values would be lost" >&2; exit 1; }
+  done
+  for column in ${now//,/ }; do
+    [[ ",${COLUMNS[$table]}," == *",$column,"* ]] \
+      || echo "$table.$column is newer than the scratch copy: its rows get the default"
+  done
   psql "$SCRATCH_URL" -X -q -v ON_ERROR_STOP=1 -c \
-    "COPY (SELECT * FROM $table WHERE $filter) TO STDOUT" > "$work/$table" \
+    "COPY (SELECT ${COLUMNS[$table]} FROM $table WHERE $filter) TO STDOUT" > "$work/$table" \
     || { echo "stopped: could not dump $table from the scratch copy" >&2; exit 1; }
 done
 du -ch "$work"/* | sort -h | tail -6   # the job's own rows, largest last
@@ -254,6 +279,8 @@ for entry in "${TABLES[@]}"; do
       WHERE i.indrelid = '$table'::regclass AND i.indisprimary") \
     || { echo "stopped: could not read $table's primary key" >&2; exit 1; }
   [[ -n "$key" ]] || { echo "stopped: $table has no primary key to check its rows by" >&2; exit 1; }
+  columns=${COLUMNS[$table]}
+  t_row="t.${columns//,/, t.}" r_row="r.${columns//,/, r.}"
   t_key="t.${key//,/, t.}" r_key="r.${key//,/, r.}" first=${key%%,*}
   by_key_only=false
   [[ -z "${BY_KEY_ONLY[$table]:-}" ]] || by_key_only=true
@@ -275,8 +302,8 @@ BEGIN;
 -- table for every batch, into temporary files on the production volume.
 SET LOCAL enable_hashjoin = off;
 SET LOCAL enable_mergejoin = off;
-CREATE TEMP TABLE restoring (LIKE $table) ON COMMIT DROP;
-\copy restoring FROM '$batch'
+CREATE TEMP TABLE restoring (LIKE $table INCLUDING DEFAULTS) ON COMMIT DROP;
+\copy restoring ($columns) FROM '$batch'
 ${ADJUST[$table]:-}
 WITH ins AS (INSERT INTO $table SELECT * FROM restoring ON CONFLICT DO NOTHING RETURNING 1)
 SELECT count(*) FROM ins;
@@ -285,7 +312,7 @@ DECLARE differing bigint;
 BEGIN
   SELECT count(*) INTO differing
     FROM restoring r LEFT JOIN $table t ON ($t_key) = ($r_key)
-   WHERE t.$first IS NULL OR ($by_key_only IS NOT TRUE AND row(t.*) IS DISTINCT FROM row(r.*));
+   WHERE t.$first IS NULL OR ($by_key_only IS NOT TRUE AND row($t_row) IS DISTINCT FROM row($r_row));
   IF differing > 0 THEN
     RAISE EXCEPTION '% of these rows are not in $table as dumped: another row holds their key, or one of their unique values', differing
       USING HINT = 'the job wrote rows since the purge (do RUNBOOK §2.0, then run this again); or, for a leave job run again after a stop, a merge folded its staged rows in since (do §2.0 and run it from the start)';

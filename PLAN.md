@@ -4406,7 +4406,7 @@ MAGPIE's per-player settings, where `N` is 1 or 2:
 | `rlamc` | `-rlamcN` and the `-rlamc*` settings | Recursive LAMC: the rollouts' own decisions made by a nested search. Null for a static player; a simmer states `{"enabled": false}`, or `{"enabled": true, "depth", "pre_endgame", "levels": [...]}` with exactly `depth` levels (1 to 4), each stating `last_ply`, `num_candidates`, `num_samples`, `horizon_plies`, `margin`, `decision_cache`, `search` (`lamc` or `topk`), `pool_size`, `rounds` and `finish`. Needs MAGPIE 0.2.0 when on |
 | `opening_book` | `-book1`/`-book2`, on the book `-obook` loads | The opening book the player opens each game with, by name (`"CSW24"`), or null for none: on a game's first turn, with a full rack on an empty board, the player makes the book's best play for its rack. Stated by every player of every request, but only a games or pairs player may have one (an opening-rack or leave job refuses a book player, and MAGPIE refuses a book in their requests). Its bytes are pinned in `expected_data` (role `book`). Needs MAGPIE 0.2.0 |
 | `play_chooser` | `-pc1`/`-pc2`, but on `movegens_per_move` | `{"book": "CSW24"}` or `{"book": null}`: PlayChooser picks every move, playing the opening book where the worker has it. Absent for every other player. Games and pairs only, as are the four below; MAGPIE 0.3.0 |
-| `inference_steer` | `-isteerN`, `-isteerracks`, `-isteerrollouts`, `-isteerbag` | `{"enabled": true, "racks", "rollouts", "max_bag"}`: short simulations sharpen an inference. A simmer's, only with `inference_temperatures`; absent is off |
+| `inference_steer` | `-isteer`, `-isteerracks`, `-isteerrollouts`, `-isteerbag` | `{"enabled": true, "racks", "rollouts", "max_bag"}`: short simulations sharpen an inference. A simmer's, only with `inference_temperatures`; absent is off |
 | `pat` | `-patN` | The PAT weights a player's plays are ranked with, by name. Absent is none |
 | `inference_temperatures` | `-inftempN` | The table an inference weighs racks by, in place of its margin. Absent is none |
 | `peg_adjust` | `-pegadjustN` | The table that corrects leave values as the bag runs out. Absent is none |
@@ -4486,7 +4486,7 @@ a new MAGPIE setting has a table it visibly is not in.
 | Game pairs (`-gp`) | Yes | From the request for games; a leave task does not reset it and does not need to — `autoplay_leave_gen` never creates a second game runner and forces the divergent report off |
 | PlayChooser (`-pc1`/`-pc2`) | Yes — a different move-selection algorithm | `play_chooser`, on a budget of `movegens_per_move` rather than `-pc`'s seconds; MAGPIE 0.3.0 and later. Off for every player that does not state it. Its opening book is named, not pinned: a worker without it simulates the first move |
 | Steered inference (`-isteer*`) | For a simmer that infers with temperatures | `inference_steer`, with every setting when on; absent is off, whatever the build's default. PlayChooser steers when it sees fit |
-| PAT weights (`-pat*`), inference temperatures (`-inftemp*`), pre-endgame adjustments (`-pegadjust*`) | Yes, for a simmer or a PlayChooser player | `pat`, `inference_temperatures` and `peg_adjust`, each pinned by digest; absent is none, whatever the worker has installed |
+| PAT weights (`-pat*`), inference temperatures (`-inftemps*`), pre-endgame adjustments (`-pegadjust*`) | Yes, for a simmer or a PlayChooser player | `pat`, `inference_temperatures` and `peg_adjust`, each pinned by digest; absent is none, whatever the worker has installed |
 | Endgame and pre-endgame solving, per player (`-eplies1/2`, `-pegbag1/2`, `-pegtopk1/2`, `-pegstride1/2`, `-pegpess1/2`, `-pegnested1/2`, and the nested schedule `-pegncaps`, `-pegndepth`, `-pegnstrides`) | Yes | `endgame_plies` and `peg_max_bag` required of every player (0 solves nothing), the rest exactly when used; each player's solver settings are reset to off first (`autoplay_solver_settings_set_defaults`), so a contributor's `-eplies1` does not leak in. No time limit applies to a solve |
 | Transposition-table size (`-ttfraction`) | No — how much memory a solve may use, not what it finds | No request field; the task config's default |
 | Sim margin forecast (`-smargin`, `-sm1`/`-sm2`) | Yes, for a simmer — it changes a simulated play's equity and the utility's spread term | No request field; reset to off before every task, per player and run-wide (the run-wide one is what an opening-rack analysis reads) |
@@ -7282,7 +7282,7 @@ CREATE TABLE player_configs (
     play_chooser           JSONB,                     -- {"book": <name or null>}: PlayChooser picks every move
     inference_steer        JSONB,                     -- a simmer's -isteer: {"enabled": false}, or on with its settings
     pat_id                 UUID REFERENCES input_data(id), -- PAT weights (-pat1 / -pat2)
-    inftemp_id             UUID REFERENCES input_data(id), -- inference temperatures (-inftemp1 / -inftemp2)
+    inftemp_id             UUID REFERENCES input_data(id), -- inference temperatures (-inftemps1 / -inftemps2)
     pegadjust_id           UUID REFERENCES input_data(id), -- pre-endgame adjustments (-pegadjust1 / -pegadjust2)
     -- SET NULL, like jobs.created_by: a config outlives the admin who made it.
     created_by       UUID REFERENCES users(id) ON DELETE SET NULL,

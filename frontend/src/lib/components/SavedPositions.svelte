@@ -86,10 +86,10 @@
     }
   }
 
-  /** Shows a position found anew: of a pair, its first game's side. */
-  function showFound(found: SavedPosition | null) {
+  /** Shows a position found anew: of a pair, its first game's side, or game `side`'s. */
+  function showFound(found: SavedPosition | null, side: number | null = null) {
     position = found;
-    shownGame = null;
+    shownGame = side;
   }
 
   const random = () =>
@@ -107,7 +107,8 @@
       const page = await api.jobPositions(jobId, rack, { per_page: 1, cursor: cursors[at] });
       return () => {
         const found = page.items[0] ?? null;
-        showFound(found);
+        // Of a pair, the side whose mover held the rack.
+        showFound(found, found?.game_index ?? null);
         search = { rack, spelled: found?.rack ?? null, cursors, at, next: page.next_cursor };
       };
     });
@@ -192,7 +193,8 @@
   const nameOf = (seat: 0 | 1 | null) => (seat === null ? '' : (players[seat] ?? `Player ${seat + 1}`));
   const colorOf = (seat: 0 | 1 | null) => PLAYED_COLORS[seat ?? 0];
   // Which of the pair's games is shown, by index: its first (null) for a
-  // position found anew, and the one being stepped through after that.
+  // random position, the one holding the rack for a search, and the one being
+  // stepped through after that.
   let shownGame: number | null = null;
   $: selected = Math.max(
     0,

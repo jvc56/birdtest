@@ -1684,9 +1684,9 @@ so the copy is named apart with `name_suffix`, and kept in state of its own.
 - `./scripts/dev-restore-check.sh` — runs `dev-restore.sh` against a stub
   compose and checks it scrubs unless `SCRUB=0` and refuses any other value;
   CI runs it.
-- `./scripts/restore-job-check.sh` — runs §2.2's `restore-job.sh` against three
+- `./scripts/restore-job-check.sh` — runs §2.2's `restore-job.sh` against
   databases of its own through its refusals, a stopped run and its resume, a
-  deleted job, and a re-run; `PG_EXEC="docker exec -i <container>"` points it
+  deleted job, a copy from before a migration, and a re-run; `PG_EXEC="docker exec -i <container>"` points it
   at any Postgres 16 container. Nightly CI runs it.
 - `./scripts/reapply-check.sh` — runs §1's two blocks that re-apply the
   security actions a full restore undoes, as written here, against a
@@ -2007,7 +2007,8 @@ tail -f /tmp/restore-job.log   # ends "restored and unarchived", or "stopped: �
 Skip §2.0 and §2.3–2.5: the job stays completed with its counters, which the
 archive never touched. The script refuses unless production has the job
 `archived` (not still freeing) and the scratch copy is from before freeing
-began. It loads the rows, then removes the archive's rows in one transaction,
+began. A copy from before a later migration serves: the script names the columns
+it lacks, and they get their defaults. It loads the rows, then removes the archive's rows in one transaction,
 so a run stopped part way leaves the job served from the archive and is
 finished by running it again. The objects under `archives/<job>/` stay; remove
 them by hand if wanted. Without `UNARCHIVE=1` the script refuses an archived
@@ -2196,6 +2197,10 @@ as a static one, or refuse the task. Before step 2:
    task is in progress. The previous image also refuses a PlayChooser player's
    results, so one still out when it starts is work lost.
 3. Leave them at 0% until the release is forward again.
+4. Confirm no data import until then either. The previous image files every
+   `strategy/*.csv` as a win% model, and importing again does not correct it.
+   If one was confirmed, run 0008's `UPDATE input_data` statement once the
+   release is forward again.
 
 **Deploying it.** Import the current data tarball once afterwards, whether or
 not it has new files: an import before it skipped the `.pat` files, so until

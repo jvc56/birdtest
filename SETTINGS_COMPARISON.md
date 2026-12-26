@@ -297,10 +297,10 @@ least 0.3.0. This replaces what the list above says of `pc1` and `pc2`.
 | MAGPIE argument(s) | Status | birdtest |
 |---|---|---|
 | `pc1`, `pc2` | Stored, on a budget | `player_configs.play_chooser` (JSONB, null for any other player). Not the option's seconds, which would make a player as strong as its machine: a task's PlayChooser spends `movegens_per_move` (`mb1`/`mb2`), which such a player must have. `book` names the opening book it plays where the contributor has one; it is not pinned |
-| `isteer`, `isteer1`, `isteer2` | Stored | `player_configs.inference_steer` (JSONB) `enabled`, null for a static or PlayChooser player. Off unless the config says otherwise, whatever MAGPIE's default |
+| `isteer` | Stored | `player_configs.inference_steer` (JSONB) `enabled`, null for a static or PlayChooser player. Off unless the config says otherwise, whatever MAGPIE's default |
 | `isteerracks`, `isteerrollouts`, `isteerbag` | Stored | `player_configs.inference_steer`'s `racks`, `rollouts` and `max_bag`, stated when it is on |
 | `pat`, `pat1`, `pat2` | Stored | `player_configs.pat_id`, null for none |
-| `inftemp`, `inftemp1`, `inftemp2` | Stored | `player_configs.inftemp_id`, null for none; only for a player that infers. With one, `im1`/`im2` is not read |
+| `inftemps`, `inftemps1`, `inftemps2` | Stored | `player_configs.inftemp_id`, null for none; only for a player that infers. With one, `im1`/`im2` is not read |
 | `pegadjust`, `pegadjust1`, `pegadjust2` | Stored | `player_configs.pegadjust_id`, null for none |
 | `otpenalty`, `otperiod` | Not stored | Read only by a PlayChooser clock, which a task's PlayChooser does not have |
 
@@ -566,7 +566,7 @@ Every label is in Title Case, and the player-config form uses the same names, wi
 | 5 | Moves Generated | `num_plays` | `np1`/`np2` (`numplays`) | leave jobs; games and pairs jobs that record no positions and have no simmer (a static player's list only holds the best move it plays) |
 | 6 | Plies (0 = static) | `num_plies` | `pl1`/`pl2` (`plies`) | n/a |
 | 7 | Uses Inference ("no" for a static player) | `use_inference` | `si1`/`si2` (`sinfer`) | static players, opening-rack jobs (Fix 2) |
-| 7a | Steers Inference, a key row listed only when a player does | `inference_steer` | `isteer1`/`isteer2`, `isteer*` | the same as 4a |
+| 7a | Steers Inference, a key row listed only when a player does | `inference_steer` | `isteer`, `isteer*` | the same as 4a |
 | 8 | Uses Preendgame ("yes (bag ≤ 2)" or "no"; no without the endgame) | `peg_max_bag` | `pegbag1`/`pegbag2` | opening-rack jobs; leave jobs |
 | 9 | Uses Endgame ("yes (6 plies)" or "no") | `endgame_plies` | `eplies1`/`eplies2` | opening-rack jobs; leave jobs (they refuse a player that solves) |
 | 9a | Opening Book ("CSW24 (book-CSW24-20261206)" or "none"), a key row listed only when a player has one | `opening_book` | `book1`/`book2` on `obook` | opening-rack jobs; leave jobs (they refuse a player with one) |
@@ -679,9 +679,9 @@ type:
 | `apstaticbag` | Job 14a |
 | `book1`, `book2`, `book` | Player 9a |
 | `pc1`, `pc2` | Player 4a |
-| `isteer1`, `isteer2`, `isteer`, `isteer*` | Player 7a |
+| `isteer`, `isteer*` | Player 7a |
 | `pat1`, `pat2`, `pat` | Player 9b |
-| `inftemp1`, `inftemp2`, `inftemp` | Player 9c |
+| `inftemps1`, `inftemps2`, `inftemps` | Player 9c |
 | `pegadjust1`, `pegadjust2`, `pegadjust` | Player 9d |
 | `mmargin` | Player 23 |
 | `pegtopk1`, `pegtopk2` | Player 24 |

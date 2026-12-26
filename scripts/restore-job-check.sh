@@ -10,7 +10,7 @@
 #
 # or any Postgres 16 container, with PG_EXEC="docker exec -i <container>". It
 # runs entirely inside the container, as the ops shell runs the script, and
-# works in three databases of its own, which it drops afterwards.
+# works in databases of its own, which it drops afterwards.
 #
 # The cases:
 #   - it refuses to start before the scratch restore has finished, against a
@@ -21,6 +21,9 @@
 #   - a deleted job comes back whole: its jobs row (inactive), its config, and
 #     the player configs and input data deleted with it, a PlayChooser
 #     player's data tables among them;
+#   - a job comes back whole from a copy taken before migration 0008, whose
+#     player configs lack its columns, and one with a column production lacks
+#     is refused;
 #   - COPYBACK_DUMP_ONLY loads nothing;
 #   - a row production holds under a restored row's key with other contents --
 #     a generation re-seeded because §2.0 was skipped -- stops it, with that
@@ -42,6 +45,8 @@ PGUSER_="${PGUSER_:-birdtest}"
 PROD=restorejob_prod
 SCRATCH=restorejob_scratch
 LATE=restorejob_late
+OLD=restorejob_old
+NEWER=restorejob_newer
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
 psql_() { ${EXEC} psql -U "${PGUSER_}" -X -q -v ON_ERROR_STOP=1 "$@"; }
@@ -49,7 +54,7 @@ val() { ${EXEC} psql -U "${PGUSER_}" -X -tA -v ON_ERROR_STOP=1 -d "$1" -c "$2"; 
 
 cleanup() {
   local status=$?
-  for db in "$PROD" "$SCRATCH" "$LATE"; do
+  for db in "$PROD" "$SCRATCH" "$LATE" "$OLD" "$NEWER"; do
     psql_ -d postgres -c "DROP DATABASE IF EXISTS $db WITH (FORCE)" >/dev/null 2>&1 || true
   done
   ${EXEC} rm -rf /tmp/restore-job-check /tmp/restore-job-check.lock /tmp/restore-job-check.log >/dev/null 2>&1 || true
@@ -95,7 +100,7 @@ digest() {
   echo "$out"
 }
 
-for db in "$PROD" "$SCRATCH" "$LATE"; do
+for db in "$PROD" "$SCRATCH" "$LATE" "$OLD" "$NEWER"; do
   psql_ -d postgres -c "DROP DATABASE IF EXISTS $db WITH (FORCE)" >/dev/null
 done
 psql_ -d postgres -c "CREATE DATABASE $PROD" >/dev/null
@@ -392,6 +397,58 @@ for table in leave_rack_staging position_analysis_records position_analysis_move
   [[ "$(val "$PROD" "SELECT last_value >= (SELECT max(id) FROM $table) FROM ${table}_id_seq")" == t ]] \
     || fail "${table}_id_seq is behind its table"
 done
+
+echo "-- a job comes back from a copy older than the schema, the new columns at their defaults"
+psql_ -d postgres -c "CREATE DATABASE $OLD" >/dev/null
+for migration in "$HERE"/../backend/migrations/*.sql; do
+  if [[ "$(basename "$migration")" < 0008 ]]; then cat "$migration"; fi
+done | psql_ -d "$OLD" >/dev/null
+OLDER=00000000-0000-0000-0000-000000000011
+psql_ -d "$OLD" <<SQL
+BEGIN;
+INSERT INTO input_data (id, path, role, name, sha256, bytes, tarball_date, content)
+VALUES ('00000000-0000-0000-0000-000000000021', 'letterdistributions/older.csv', 'letterdist', 'older', repeat('1', 64), 3, '20260101', '\x00ff00'::bytea),
+       ('00000000-0000-0000-0000-000000000022', 'layouts/older.txt', 'layout', 'older', repeat('2', 64), 3, '20260101', '\x010203'::bytea);
+INSERT INTO input_data (id, path, role, name, sha256, bytes, tarball_date)
+VALUES ('00000000-0000-0000-0000-000000000023', 'lexica/OLDER.kwg', 'kwg', 'OLDER', repeat('7', 64), 3, '20260101'),
+       ('00000000-0000-0000-0000-000000000024', 'lexica/OLDER.klv2', 'klv', 'OLDER', repeat('8', 64), 3, '20260101'),
+       ('00000000-0000-0000-0000-000000000025', 'strategy/winpct_older.csv', 'winpct', 'winpct_older', repeat('9', 64), 3, '20260101');
+INSERT INTO player_configs (id, name, recorder_type, sort_strategy, kwg_id, klv_id, winpct_id, num_plies, num_plays,
+                            num_plies_recorded, num_plays_recorded, use_wordmap, use_rit, use_wit, movegen_margin,
+                            max_iterations, stopping_pct, use_inference, time_limit_secs, min_play_iterations, threshold,
+                            sampling_rule, inference_margin, utility_w_winpct, utility_w_spread, utility_spread_scale,
+                            sim_finish, lamc, rlamc)
+VALUES ('00000000-0000-0000-0000-000000000026', 'older-simmer', 'best', 'equity',
+        '00000000-0000-0000-0000-000000000023', '00000000-0000-0000-0000-000000000024',
+        '00000000-0000-0000-0000-000000000025', 2, 15, 2, 10, false, false, false, 5,
+        1000, 99, false, 0, 50, 'gk16', 'top_two', 5, 1, 0.5, 100,
+        false, '{"enabled": false}', '{"enabled": false}');
+INSERT INTO jobs (id, job_type, status, allocation, variant, letterdist_id, layout_id, bingo_bonus, sim_cutoff)
+VALUES ('$OLDER', 'games', 'inactive', 0, 'classic', '00000000-0000-0000-0000-000000000021',
+        '00000000-0000-0000-0000-000000000022', 50, 0.1);
+INSERT INTO job_game_config (job_id, player1_config_id, player2_config_id, games_per_batch, test_enabled, min_games, max_games)
+VALUES ('$OLDER', '00000000-0000-0000-0000-000000000026', '00000000-0000-0000-0000-000000000026', 10, true, 100, 1000);
+INSERT INTO tasks (job_id, seed, state, accepted_count) SELECT '$OLDER', s, 'completed', 1 FROM generate_series(1, 5) s;
+COMMIT;
+SQL
+want_older=$(digest "$OLD" "$OLDER")
+OLD_URL="postgresql:///$OLD?user=$PGUSER_"
+out=$(restore "$OLDER" SCRATCH_URL="$OLD_URL") || fail "the restore from an older copy failed: $(tail -5 <<<"$out")"
+[[ "$out" == *"player_configs.pat_id is newer than the scratch copy"* ]] || fail "not told which columns it lacks: $out"
+[[ "$(digest "$PROD" "$OLDER")" == "$want_older" ]] || fail "the older copy's rows came back different: $out"
+[[ "$(val "$PROD" "SELECT count(*) FROM job_game_config c JOIN player_configs p ON p.id = c.player1_config_id
+                    JOIN input_data w ON w.id = p.winpct_id
+                    WHERE c.job_id = '$OLDER' AND p.name = 'older-simmer' AND p.play_chooser IS NULL
+                      AND p.inference_steer IS NULL AND p.pat_id IS NULL")" == 1 ]] \
+  || fail "its player did not come back as it was"
+out=$(restore "$OLDER" SCRATCH_URL="$OLD_URL") || fail "loading an older copy again failed: $(tail -5 <<<"$out")"
+[[ "$out" == *"tasks: 5 rows, 0 loaded now, 5 already there as dumped"* ]] || fail "loading an older copy again changed something: $out"
+
+echo "-- a copy with a column production lacks is refused"
+psql_ -d postgres -c "CREATE DATABASE $NEWER TEMPLATE $OLD" >/dev/null
+psql_ -d "$NEWER" -c "ALTER TABLE tasks ADD COLUMN gone INT" >/dev/null
+if out=$(restore "$OLDER" SCRATCH_URL="postgresql:///$NEWER?user=$PGUSER_"); then fail "dropped a column's values: $out"; fi
+[[ "$out" == *"has a column production does not, gone"* ]] || fail "not told why: $out"
 
 echo "-- an archived job comes back only with UNARCHIVE=1, from a copy taken before it was freed"
 if out=$(restore "$ARCHIVED"); then fail "restored an archived job's rows under its archive: $out"; fi

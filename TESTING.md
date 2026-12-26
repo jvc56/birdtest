@@ -68,18 +68,18 @@ at tier 5 names a symptom.
 
 | Tier | Tests | Where |
 |---|---|---|
-| 1 Unit | 256 | `#[cfg(test)]` in `jobs::plausibility` (30), `inputdata` (30), `jobs::racks` (17), `stats::bradley_terry` (30), `stats::match_test` (10), `stats::outcomes` (7), `error` (9), `config` (8), `extract` (7), `routes::admin` (16), `jobs::handler` (6), `backups` (5), `auth::api_key` (6), `auth::session` (4), `clientip` (5), `version` (4), `auth::csrf` (3), `compat` (3), `derived` (3), `jobs::opening_rack` (7), `magpie` (3), `models::job` (3), `routes::public` (3), `sse` (5), `email` (8), `jobs::dispatch` (2), `ratelimit` (2), `routes::auth` (2), `jobs::game` (2), `board`, `exports`, `jobs`, `jobs::leave_gen`, `routes` (1 each); `jobs::game_pair` (3), `artifacts` (2), `rollout_search` (4), `opening_book` (2) |
+| 1 Unit | 281 | `#[cfg(test)]` in `jobs::plausibility` (33), `stats::bradley_terry` (31), `inputdata` (30), `routes::admin` (18), `jobs::racks` (17), `error` (9), `stats::match_test` (9), `config` (8), `email` (8), `jobs::handler` (8), `extract` (7), `stats::outcomes` (7), `archive` (6), `auth::api_key` (6), `jobs::opening_rack` (6), `backups` (5), `clientip` (5), `magpie` (5), `sse` (5), `auth::session` (4), `play_chooser` (4), `rollout_search` (4), `routes::public` (4), `version` (4), `auth::csrf` (3), `compat` (3), `jobs::game_pair` (3), `models::job` (3), `ratings` (3), `watchdog` (3), `artifacts` (2), `derived` (2), `jobs::dispatch` (2), `jobs::game` (2), `opening_book` (2), `ratelimit` (2), `routes::auth` (2), `board` (1), `exports` (1), `jobs` (1), `jobs::leave_gen` (1), `routes` (1), `routes::worker` (1) |
 | 1F Frontend unit | 229 | Vitest, `frontend/src/lib/`: `format.test.ts` (44), `jobProgress.test.ts` (6), `status.test.ts` (2), `jobSettings.test.ts` (15), `rolloutSearch.test.ts` (3), `matchScore.test.ts` (4), `matchTest.test.ts` (8), `moveList.test.ts` (5), `consensus.test.ts` (8), `cgp.test.ts` (16), `api.test.ts` (18), `auth.test.ts` (17), `accountRules.test.ts` (9), `ratingPool.test.ts` (7), `sse.test.ts` (12), `importWatch.test.ts` (10), `poller.test.ts` (7), `contributeDocs.test.ts` (4), `nginxConfig.test.ts` (3), and `charts/`: `ratingDotPlot.test.ts` (19), `labels.test.ts` (2), `residuals.test.ts` (5), `pentanomial.test.ts` (5) |
 | 2 Integration | 186 | `backend/tests/`: `leave_gen.rs` (34), `ratings.rs` (33), `scheduler.rs` (19), `jobs.rs` (20), `stats.rs` (19), `input_data.rs` (14), `derived.rs` (9), `leave_generation.rs` (8), `exports.rs` (16), `submissions.rs` (6), `artifacts.rs` (5), `audit.rs` (3) |
 | 3 API | 263 | `backend/tests/`: `worker_api.rs` (52), `admin_api.rs` (59), `auth_routes.rs` (28), `worker_routes.rs` (24), `boundaries.rs` (18), `public_api.rs` (24), `admin_routes.rs` (16), `authz.rs` (7), `account.rs` (10), `auth_api.rs` (5), `finish.rs` (9), `fake_worker.rs` (1), `play_chooser.rs` (10) |
-| 4 Contract | 23 | `routes::worker::contract_fixtures`, over 21 fixtures; MAGPIE checks its half in `test/contribute_test.c` |
+| 4 Contract | 23 | `routes::worker::contract_fixtures`, over 22 fixtures; MAGPIE checks its half in `test/contribute_test.c` |
 | 5 End-to-end | 25 | Playwright journeys `E-1`..`E-19` (`E-11` and `E-12` in three tests each, `E-10` and `E-18` in two each) in `e2e/tests/*.spec.ts`, plus the `admin.setup.ts` sign-in they share; run by `e2e/run.sh` |
-| 6 MAGPIE smoke | 18 cases + 14 | `scripts/e2e_magpie.py`'s cases `M-1`..`M-7`, `M-9`..`M-19` against a real `magpie contribute` (natively via `scripts/e2e_magpie_native.sh`, or the nightly compose job); and 14 opt-in `#[ignore]` Rust tests that run the server's own MAGPIE (`MAGPIE_BIN`): `magpie_smoke.rs` (4), `magpie_leave.rs` (7), `magpie_routes.rs` (3) |
+| 6 MAGPIE smoke | 20 cases + 14 | `scripts/e2e_magpie.py`'s cases `M-1`..`M-7`, `M-9`..`M-21` against a real `magpie contribute` (natively via `scripts/e2e_magpie_native.sh`, or the nightly compose job); and 14 opt-in `#[ignore]` Rust tests that run the server's own MAGPIE (`MAGPIE_BIN`): `magpie_smoke.rs` (4), `magpie_leave.rs` (7), `magpie_routes.rs` (3) |
 
 The tier-2/3 split is by the ids a file proves; many tier-2 files also drive
 the router to reach a state, and several tier-3 files read the database
 directly to assert one. With the tier-6 tests selected, `cargo nextest run
---run-ignored all` runs 717 backend tests (the per-tier counts above are
+--run-ignored all` runs 807 backend tests (the per-tier counts above are
 from `cargo nextest list --run-ignored all` and `vitest`, after the thirty-third
 audit's fourth pass).
 
@@ -637,7 +637,8 @@ The two that were missing:
 - `U-PLAUS-11` An inference's leaves are listed likeliest first. Without
   shares that is by draws; one that weighed racks by temperature states each
   leave's `share`, on every leave or none, from 0 to 1, in order and no more
-  than 1 in all, and its draws may come in any order. *(Covered:
+  than 1 in all -- and what rounding each to six decimals adds, as MAGPIE
+  writes them -- and its draws may come in any order. *(Covered:
   `plausibility::tests::inferred_leaves_are_in_order_of_share_or_else_of_draws`.)*
 
 ### `U-STATS-*` — pinned numbers (`stats/match_test.rs`, `stats/outcomes.rs`, `stats/bradley_terry.rs`)
