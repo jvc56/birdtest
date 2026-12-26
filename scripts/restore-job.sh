@@ -180,6 +180,11 @@ if [[ "$unarchive" == 1 ]]; then
 else
   [[ "$archive" == none || "$archive" == failed ]] || { echo "stopped: job $job is archived in production (its archive is '$archive'); restore its rows with UNARCHIVE=1 once it is archived (RUNBOOK, \"Archiving a job\")" >&2; exit 1; }
   [[ "$status" != active ]] || { echo "stopped: the job is active in production; set it to 0% on the admin allocation page and clear it first (RUNBOOK §2.0)" >&2; exit 1; }
+  # A job archived and then purged or deleted has no archive in production, and
+  # a copy from between holds its tasks without what the archive had freed.
+  then_=$(sql "$SCRATCH_URL" "SELECT coalesce((SELECT state FROM job_archives WHERE job_id = '$job'), 'none')") \
+    || { echo "stopped: cannot read the job's archive in the scratch copy" >&2; exit 1; }
+  [[ "$then_" != archived && "$then_" != freeing ]] || { echo "stopped: job $job's archive is '$then_' in the scratch copy, which no longer holds all its analyses; use a dump from before the archive began freeing them" >&2; exit 1; }
   # A purge leaves a completed job inactive, so one completed now has completed
   # again since, on the results §2.0 deletes: its status and verdict are theirs.
   [[ "$status" != completed ]] || { echo "stopped: the job is completed in production. If §2.3 has put it back -- it was completed before the mistake -- the restore is done: do not run §2.0 again. Otherwise it completed again since the mistake, on the results §2.0 deletes: RUNBOOK §2.0 returns it to inactive with its verdict cleared" >&2; exit 1; }

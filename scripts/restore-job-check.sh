@@ -41,7 +41,8 @@
 #   - an archived opening-rack job is refused without UNARCHIVE=1, and with
 #     it from a copy taken after its archive freed it, and with it from an
 #     earlier copy comes back row for row -- analyses, standings, requests --
-#     still completed, its archive rows gone.
+#     still completed, its archive rows gone; purged after being archived, it is
+#     not restored from a copy that archive had emptied.
 set -Eeuo pipefail
 
 EXEC="${PG_EXEC:-docker compose exec -T postgres}"
@@ -565,4 +566,9 @@ out=$(restore "$ARCHIVED" UNARCHIVE=1) || fail "the unarchive failed: $(tail -5 
   || fail "the job is not completed with its counters"
 [[ "$(val "$PROD" "SELECT count(*) FROM audit_log WHERE job_id = '$ARCHIVED' AND action = 'job.unarchived'")" == 1 ]] \
   || fail "no audit row says it was unarchived"
+
+echo "-- a job purged once archived does not come back from a copy its archive had already emptied"
+val "$PROD" "UPDATE jobs SET status = 'inactive' WHERE id = '$ARCHIVED'" >/dev/null
+if out=$(restore "$ARCHIVED" SCRATCH_URL="postgresql:///$LATE?user=$PGUSER_"); then fail "restored from a copy without its analyses: $out"; fi
+[[ "$out" == *"archive is 'archived' in the scratch copy"* ]] || fail "not told why: $out"
 [[ "$(digest "$PROD" "$OTHER")" == "$want_other" ]] || fail "another job was touched"
