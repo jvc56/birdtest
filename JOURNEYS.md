@@ -681,7 +681,7 @@ Do this last: it empties the database.
 ### A-3 Import data
 
 - [ ] **Do** open **Input data**. **Expect** the seeded files — lexica, leaves,
-  letter distributions, layouts and win% models — each with its version,
+  letter distributions, layouts, win% models and data tables — each with its version,
   digest, size and "Pinned by" count.
 - [ ] **Do** version `19990101`, **Fetch and diff**. **Expect** "Import failed:
   no data-19990101.tgz …".

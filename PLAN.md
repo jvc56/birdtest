@@ -1911,7 +1911,7 @@ not at dispatch, and never by the client.
 |---|---|---|---|
 | `kwg` | **each player**, independently (`-l1` / `-l2`) | `lexica/<name>.kwg` | per-player lexicons are first-class; `PlayerSpec.lexicon` only fell back to a shared one because birdtest sent one |
 | `klv` | each player (`-k1` / `-k2`) | `lexica/<name>.klv2` | `get_default_klv_name(lex) = lex` — the old default was a duplicate of the lexicon name |
-| `winpct` | each player, **only if it simulates** | `strategy/<name>.csv` | `DEFAULT_WIN_PCT_PREFIX "winpct_"` + the letter distribution (`winpct_english`), checked to cover the distribution's bag; loaded lazily by `config_load_win_pcts`. The dev and tier-6 seeds pick `winpct_<distribution>`, falling back to a pre-20260925 `winpct` |
+| `winpct` | each player, **only if it simulates** or is a PlayChooser player | `strategy/<name>.csv` | `DEFAULT_WIN_PCT_PREFIX "winpct_"` + the letter distribution (`winpct_english`), checked to cover the distribution's bag; loaded lazily by `config_load_win_pcts`. The dev and tier-6 seeds pick `winpct_<distribution>`, falling back to a pre-20260925 `winpct` |
 | `pat` | each simming or PlayChooser player that names one | `strategy/<name>.pat` (`CSW24`; `CSW24_super21` for the 21 board) | loaded only when the task names it. Read with the win% model of the letter distribution, which must be `winpct_<distribution>` |
 | `inftemp` | the same, if it infers | `strategy/<name>.csv` (`CSW24_inftemp`, named for the leaves) | the same |
 | `pegadjust` | the same | `strategy/<name>.csv` (`CSW24_pegadjust`, named for the lexicon) | the same |
@@ -5325,7 +5325,7 @@ boundary** between two independently released programs:
   `config_contribute_*` functions and birdtest's `routes/worker.rs` agreeing.
   [`contract-fixtures/`](contract-fixtures/) is the cheap version of fixing
   that: one committed example of each message either side has to produce or
-  read (eighteen files; `contract-fixtures/README.md` lists them) — an
+  read (twenty-two files; `contract-fixtures/README.md` lists them) — an
   assignment of each of the four request shapes (games, game pairs, opening
   racks, leave generation) carrying `expected_data`, a new worker's first
   assignment with its issued UUID, the `expected_data` block alone, a
