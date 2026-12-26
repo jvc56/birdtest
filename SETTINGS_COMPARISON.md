@@ -571,7 +571,7 @@ Every label is in Title Case, and the player-config form uses the same names, wi
 | 9 | Uses Endgame ("yes (6 plies)" or "no") | `endgame_plies` | `eplies1`/`eplies2` | opening-rack jobs; leave jobs (they refuse a player that solves) |
 | 9a | Opening Book ("CSW24 (book-CSW24-20261206)" or "none"), a key row listed only when a player has one | `opening_book` | `book1`/`book2` on `obook` | opening-rack jobs; leave jobs (they refuse a player with one) |
 | 9b | PAT Weights, a key row listed only when a player has one, as the next two are | `pat_id` | `pat1`/`pat2` | the same as 4a |
-| 9c | Inference Temperatures | `inftemp_id` | `inftemp1`/`inftemp2` | the same as 4a |
+| 9c | Inference Temperatures | `inftemp_id` | `inftemps1`/`inftemps2` | the same as 4a |
 | 9d | Preendgame Adjustments | `pegadjust_id` | `pegadjust1`/`pegadjust2` | the same as 4a |
 | 10 | Win % Model | `winpct_id` | `winpct` | static players |
 | 11 | Maximum Total Iterations | `max_iterations` | `i1`/`i2` (`iterations`) | static players |

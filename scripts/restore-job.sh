@@ -20,6 +20,9 @@
 #                 170,000 progress rows, or a few hundred staged results
 #   FREE_DUMP_DIR removed first, since its contents are in the scratch database
 #                 now and would share the disk (default /tmp/dump; empty: none)
+#   MIGRATIONS_DIR  the repository's backend/migrations, as §2.1 fetches it
+#                 (default /tmp/migrations); read only when the scratch copy is
+#                 older than production's schema
 #   UNARCHIVE=1   undo an archive (RUNBOOK, "Archiving a job"): put back the
 #                 rows an archived opening-rack job's archive freed, from a
 #                 copy taken before it began freeing them, then remove the
@@ -41,21 +44,26 @@
 # the wrong rows, say so, and be followed by the counter repair. It refuses a
 # job production has archived, whose rows come back only with UNARCHIVE=1.
 #
+# A scratch copy older than production's schema is brought up to it first, by
+# running on it the migrations it lacks: the files themselves, each checked
+# against the checksum production recorded when it ran them. So its rows come
+# to have what the migrations gave production's, not only new columns' defaults.
+#
 # With UNARCHIVE=1 those checks are for an archive instead: production must
 # have the job archived -- done, not still freeing, whose next batch would
 # delete what this loads -- and the scratch copy must be from before its
 # archive began freeing it (no archive there, or one building, serving or
-# failed). The rows load as any job's do; the archive's rows go last, in one
-# transaction, so a run stopped part way leaves the archive serving and is
-# resumed by running it again. Its objects stay under `archives/<job>/`.
+# failed), with the job completed and holding as many tasks, analyses and
+# standings as the archive's census counted: a copy from while it still ran
+# would replace the archive with part of the job. The rows load as any job's
+# do; the archive's rows go last, in one transaction, so a run stopped part way
+# leaves the archive serving and is resumed by running it again. Its objects
+# stay under `archives/<job>/`.
 #
 # A deleted job is restored whole: before its rows, whichever of the input-data
 # rows, player configs, jobs row (made inactive) and config row it needs are
 # missing from production. They are part of every run, not only the first, so a
 # run stopped after the jobs row resumes with the rest.
-# A scratch copy from before a migration serves: a column it lacks is said and
-# gets its default, or for a simming player what the migration gave it (see
-# ADJUST, which a migration that fills in a column it adds must join).
 # While it loads it holds the job's merge lock, so the half-hourly merge cannot
 # fold restored staged rows into restored progress rows mid-run.
 #
@@ -109,25 +117,65 @@ fingerprint="SELECT pg_postmaster_start_time() || '/' || current_database()"
 here=$(sql "$DATABASE_URL" "$fingerprint") || { echo "stopped: cannot reach DATABASE_URL" >&2; exit 1; }
 there=$(sql "$SCRATCH_URL" "$fingerprint") || { echo "stopped: cannot reach SCRATCH_URL" >&2; exit 1; }
 [[ "$here" != "$there" ]] || { echo "stopped: SCRATCH_URL is production itself" >&2; exit 1; }
+
+# The scratch copy's schema, brought up to production's.
+versions="SELECT version FROM _sqlx_migrations WHERE success ORDER BY version"
+have=$(sql "$SCRATCH_URL" "$versions") || { echo "stopped: cannot read the scratch copy's migrations" >&2; exit 1; }
+want=$(sql "$DATABASE_URL" "$versions") || { echo "stopped: cannot read production's migrations" >&2; exit 1; }
+[[ -n "$have" && -n "$want" ]] || { echo "stopped: no migrations recorded in the scratch copy or in production" >&2; exit 1; }
+for version in $have; do
+  grep -qx "$version" <<<"$want" \
+    || { echo "stopped: the scratch copy has migration $version, which production has not run" >&2; exit 1; }
+done
+lacking=()
+for version in $want; do
+  grep -qx "$version" <<<"$have" || lacking+=("$version")
+done
+# Every file is found and checked before any is run.
+migrations=${MIGRATIONS_DIR:-/tmp/migrations} files=()
+for version in ${lacking[@]+"${lacking[@]}"}; do
+  file=$(compgen -G "$migrations/$(printf %04d "$version")_*.sql") && [[ -f "$file" ]] \
+    || { echo "stopped: the scratch copy is from before migration $version, and $migrations does not have it: fetch the migrations (RUNBOOK §2.1)" >&2; exit 1; }
+  sum=$(sql "$DATABASE_URL" "SELECT encode(checksum, 'hex') FROM _sqlx_migrations WHERE version = $version") \
+    || { echo "stopped: cannot read migration $version's checksum in production" >&2; exit 1; }
+  [[ "$(sha384sum < "$file" | cut -d' ' -f1)" == "$sum" ]] \
+    || { echo "stopped: $file is not the migration production ran: its checksum differs" >&2; exit 1; }
+  files+=("$file")
+done
+for i in ${lacking[@]+"${!lacking[@]}"}; do
+  echo "bringing the scratch copy up to production's schema: $(basename "${files[i]}")"
+  # One transaction with its record, so a stopped run carries on from here.
+  { cat "${files[i]}"
+    printf "\n;\nINSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)
+            VALUES (%s, 'restore-job.sh', true, decode('%s', 'hex'), 0);\n" \
+      "${lacking[i]}" "$(sha384sum < "${files[i]}" | cut -d' ' -f1)"
+  } | psql "$SCRATCH_URL" -X -q -1 -v ON_ERROR_STOP=1 -f - > /dev/null \
+    || { echo "stopped: migration ${lacking[i]} failed on the scratch copy; production is untouched" >&2; exit 1; }
+done
 status=$(sql "$DATABASE_URL" "SELECT status FROM jobs WHERE id = '$job'") \
   || { echo "stopped: cannot read the job in production" >&2; exit 1; }
 archive=$(sql "$DATABASE_URL" "SELECT coalesce((SELECT state FROM job_archives WHERE job_id = '$job'), 'none')") \
   || { echo "stopped: cannot read the job's archive in production" >&2; exit 1; }
 if [[ "$unarchive" == 1 ]]; then
   [[ "$archive" == archived ]] || { echo "stopped: UNARCHIVE=1 is for an archived job, and job $job's archive in production is '$archive' (one still freeing is waited for: its next batch would delete what this loads)" >&2; exit 1; }
-  # A copy from before archiving existed (migration 0007) has no such table, and
-  # is from before the archive.
-  unknown=$(sql "$SCRATCH_URL" "SELECT to_regclass('job_archives') IS NULL") \
-    || { echo "stopped: cannot read the scratch copy" >&2; exit 1; }
-  then_=none
-  if [[ "$unknown" == f ]]; then
-    then_=$(sql "$SCRATCH_URL" "SELECT coalesce((SELECT state FROM job_archives WHERE job_id = '$job'), 'none')") \
-      || { echo "stopped: cannot read the job's archive in the scratch copy" >&2; exit 1; }
-  fi
+  then_=$(sql "$SCRATCH_URL" "SELECT coalesce((SELECT state FROM job_archives WHERE job_id = '$job'), 'none')") \
+    || { echo "stopped: cannot read the job's archive in the scratch copy" >&2; exit 1; }
   case "$then_" in
     none|building|serving|failed) ;;
     *) echo "stopped: the scratch copy was taken after the archive began freeing job $job's rows (its archive is '$then_' there); use a dump from before" >&2; exit 1 ;;
   esac
+  was=$(sql "$SCRATCH_URL" "SELECT status FROM jobs WHERE id = '$job'") \
+    || { echo "stopped: cannot read the job in the scratch copy" >&2; exit 1; }
+  [[ "$was" == completed ]] || { echo "stopped: job $job is '${was:-not there}' in the scratch copy, not completed: it has only part of what was archived; use a later dump, from after the job completed" >&2; exit 1; }
+  census=$(sql "$DATABASE_URL" "SELECT census FROM job_archives WHERE job_id = '$job'") \
+    || { echo "stopped: cannot read the archive's census in production" >&2; exit 1; }
+  holds=$(sql "$SCRATCH_URL" "SELECT 'tasks=' || (SELECT count(*) FROM tasks WHERE job_id = '$job')
+      || ' positions=' || (SELECT count(*) FROM position_analysis_records WHERE job_id = '$job')
+      || ' rack_standings=' || (SELECT count(*) FROM opening_rack_progress WHERE job_id = '$job')") \
+    || { echo "stopped: cannot count the job's rows in the scratch copy" >&2; exit 1; }
+  for count in $holds; do
+    [[ " $census " == *" $count "* ]] || { echo "stopped: the scratch copy does not hold all that was archived: it has $holds, and the archive's census is '$census'; use a later dump" >&2; exit 1; }
+  done
 else
   [[ "$archive" == none || "$archive" == failed ]] || { echo "stopped: job $job is archived in production (its archive is '$archive'); restore its rows with UNARCHIVE=1 once it is archived (RUNBOOK, \"Archiving a job\")" >&2; exit 1; }
   [[ "$status" != active ]] || { echo "stopped: the job is active in production; set it to 0% on the admin allocation page and clear it first (RUNBOOK §2.0)" >&2; exit 1; }
@@ -166,9 +214,7 @@ PLAYERS="SELECT unnest(ARRAY[player1_config_id, player2_config_id]) FROM job_gam
          UNION SELECT player_config_id FROM job_opening_rack_config WHERE job_id = '$job'
          UNION SELECT player_config_id FROM job_leave_config WHERE job_id = '$job'"
 INPUTS="SELECT letterdist_id FROM jobs WHERE id = '$job' UNION SELECT layout_id FROM jobs WHERE id = '$job'
-        UNION SELECT (to_jsonb(p) ->> c)::uuid FROM player_configs p,
-              unnest(ARRAY['kwg_id', 'klv_id', 'winpct_id', 'pat_id', 'inftemp_id', 'pegadjust_id']) c
-              WHERE p.id IN ($PLAYERS)"
+        UNION SELECT unnest(ARRAY[kwg_id, klv_id, winpct_id, pat_id, inftemp_id, pegadjust_id]) FROM player_configs WHERE id IN ($PLAYERS)"
 
 # What a deleted job needs back before its rows: what it names first, then the
 # job, then its config. For a purged job all of it is there, and nothing loads.
@@ -184,16 +230,10 @@ PRELUDE=(
 # Changes to a table's rows before they go in: the job comes back inactive at
 # 0% (a restored job dispatching before its counters are repaired is what §2.0
 # prevents; the schema holds an inactive job at 0%), and a reference to an account deleted since is cleared.
-# A simming player from before migration 0005 or 0008 gets what they gave every
-# simmer there was: each setting they added, stated and off.
 declare -A ADJUST=(
   [input_data]="UPDATE restoring r SET imported_by = NULL WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.id = r.imported_by);"
   [player_configs]="UPDATE restoring r SET created_by = NULL WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.id = r.created_by);
-                    UPDATE restoring r SET cloned_from_id = NULL WHERE NOT EXISTS (SELECT 1 FROM player_configs p WHERE p.id = r.cloned_from_id) AND NOT EXISTS (SELECT 1 FROM restoring c WHERE c.id = r.cloned_from_id);
-                    UPDATE restoring SET sim_finish = coalesce(sim_finish, false),
-                           lamc = coalesce(lamc, '{\"enabled\": false}'), rlamc = coalesce(rlamc, '{\"enabled\": false}'),
-                           inference_steer = coalesce(inference_steer, '{\"enabled\": false}')
-                     WHERE num_plies > 0;"
+                    UPDATE restoring r SET cloned_from_id = NULL WHERE NOT EXISTS (SELECT 1 FROM player_configs p WHERE p.id = r.cloned_from_id) AND NOT EXISTS (SELECT 1 FROM restoring c WHERE c.id = r.cloned_from_id);"
   [jobs]="UPDATE restoring SET status = 'inactive', allocation = 0; UPDATE restoring r SET created_by = NULL WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.id = r.created_by);"
 )
 # Rows whose production copy may rightly differ from the dump -- shared rows
@@ -225,31 +265,11 @@ TABLES=(
   "leave_generation_transitions|job_id = '$job'"
 )
 
-# The columns the scratch copy has, in its order: a copy from before a migration
-# lacks the ones it added, and they take their defaults in production.
-columns_of() {
-  sql "$1" "SELECT string_agg(quote_ident(attname), ',' ORDER BY attnum) FROM pg_attribute
-             WHERE attrelid = '$2'::regclass AND attnum > 0 AND NOT attisdropped"
-}
-declare -A table_columns=()
-
 rm -rf "${work:?}"/*
 for entry in "${TABLES[@]}"; do
   table=${entry%%|*} filter=${entry#*|}
-  table_columns[$table]=$(columns_of "$SCRATCH_URL" "$table") && [[ -n "${table_columns[$table]}" ]] \
-    || { echo "stopped: could not read $table's columns in the scratch copy" >&2; exit 1; }
-  now=$(columns_of "$DATABASE_URL" "$table") && [[ -n "$now" ]] \
-    || { echo "stopped: could not read $table's columns in production" >&2; exit 1; }
-  for column in ${table_columns[$table]//,/ }; do
-    [[ ",$now," == *",$column,"* ]] \
-      || { echo "stopped: the scratch copy's $table has a column production does not, $column: its values would be lost" >&2; exit 1; }
-  done
-  for column in ${now//,/ }; do
-    [[ ",${table_columns[$table]}," == *",$column,"* ]] \
-      || echo "$table.$column is newer than the scratch copy: its rows get the default"
-  done
   psql "$SCRATCH_URL" -X -q -v ON_ERROR_STOP=1 -c \
-    "COPY (SELECT ${table_columns[$table]} FROM $table WHERE $filter) TO STDOUT" > "$work/$table" \
+    "COPY (SELECT * FROM $table WHERE $filter) TO STDOUT" > "$work/$table" \
     || { echo "stopped: could not dump $table from the scratch copy" >&2; exit 1; }
 done
 du -ch "$work"/* | sort -h | tail -6   # the job's own rows, largest last
@@ -292,8 +312,6 @@ for entry in "${TABLES[@]}"; do
       WHERE i.indrelid = '$table'::regclass AND i.indisprimary") \
     || { echo "stopped: could not read $table's primary key" >&2; exit 1; }
   [[ -n "$key" ]] || { echo "stopped: $table has no primary key to check its rows by" >&2; exit 1; }
-  columns=${table_columns[$table]}
-  t_row="t.${columns//,/, t.}" r_row="r.${columns//,/, r.}"
   t_key="t.${key//,/, t.}" r_key="r.${key//,/, r.}" first=${key%%,*}
   by_key_only=false
   [[ -z "${BY_KEY_ONLY[$table]:-}" ]] || by_key_only=true
@@ -315,8 +333,8 @@ BEGIN;
 -- table for every batch, into temporary files on the production volume.
 SET LOCAL enable_hashjoin = off;
 SET LOCAL enable_mergejoin = off;
-CREATE TEMP TABLE restoring (LIKE $table INCLUDING DEFAULTS) ON COMMIT DROP;
-\copy restoring ($columns) FROM '$batch'
+CREATE TEMP TABLE restoring (LIKE $table) ON COMMIT DROP;
+\copy restoring FROM '$batch'
 ${ADJUST[$table]:-}
 WITH ins AS (INSERT INTO $table SELECT * FROM restoring ON CONFLICT DO NOTHING RETURNING 1)
 SELECT count(*) FROM ins;
@@ -325,7 +343,7 @@ DECLARE differing bigint;
 BEGIN
   SELECT count(*) INTO differing
     FROM restoring r LEFT JOIN $table t ON ($t_key) = ($r_key)
-   WHERE t.$first IS NULL OR ($by_key_only IS NOT TRUE AND row($t_row) IS DISTINCT FROM row($r_row));
+   WHERE t.$first IS NULL OR ($by_key_only IS NOT TRUE AND row(t.*) IS DISTINCT FROM row(r.*));
   IF differing > 0 THEN
     RAISE EXCEPTION '% of these rows are not in $table as dumped: another row holds their key, or one of their unique values', differing
       USING HINT = 'the job wrote rows since the purge (do RUNBOOK §2.0, then run this again); or, for a leave job run again after a stop, a merge folded its staged rows in since (do §2.0 and run it from the start)';

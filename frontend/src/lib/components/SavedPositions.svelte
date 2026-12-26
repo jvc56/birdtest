@@ -361,7 +361,8 @@
         </div>
       {:else}
         <p class="text-sm text-muted-foreground">
-          The pair's other game has no position at this turn: it had ended, or its result is not in.
+          The pair's other game has no position at this turn: it had ended, its move came
+          from an opening book, or its result is not in.
         </p>
       {/if}
       {#key shown.game_index}

@@ -924,12 +924,12 @@ export const api = {
    */
   rackLookup: (id: string, rack: string) =>
     get<CursorPage<RackLookupRow>>(`/api/jobs/${id}/results?${new URLSearchParams({ rack })}`),
-  /** Signed-in users only: a games or pairs job's captured positions with one rack, newest first. */
+  /** A games or pairs job's captured positions with one rack, newest first. */
   jobPositions: (id: string, rack: string, params: { per_page?: number; cursor?: string } = {}) =>
     get<CursorPage<SavedPosition>>(
       `/api/jobs/${id}/positions?${query({ rack, ...params })}`
     ),
-  /** Signed-in users only: one captured position at random, or `null` before any. */
+  /** One captured position at random, or `null` before any. */
   randomPosition: (id: string) => get<SavedPosition | null>(`/api/jobs/${id}/positions/random`),
   /** One saved game at random, or a pair's two; `null` before any. */
   randomGame: (id: string) => get<SavedGames | null>(`/api/jobs/${id}/games/random`),

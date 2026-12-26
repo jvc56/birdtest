@@ -69,7 +69,7 @@ at tier 5 names a symptom.
 | Tier | Tests | Where |
 |---|---|---|
 | 1 Unit | 281 | `#[cfg(test)]` in `jobs::plausibility` (33), `stats::bradley_terry` (31), `inputdata` (30), `routes::admin` (18), `jobs::racks` (17), `error` (9), `stats::match_test` (9), `config` (8), `email` (8), `jobs::handler` (8), `extract` (7), `stats::outcomes` (7), `archive` (6), `auth::api_key` (6), `jobs::opening_rack` (6), `backups` (5), `clientip` (5), `magpie` (5), `sse` (5), `auth::session` (4), `play_chooser` (4), `rollout_search` (4), `routes::public` (4), `version` (4), `auth::csrf` (3), `compat` (3), `jobs::game_pair` (3), `models::job` (3), `ratings` (3), `watchdog` (3), `artifacts` (2), `derived` (2), `jobs::dispatch` (2), `jobs::game` (2), `opening_book` (2), `ratelimit` (2), `routes::auth` (2), `board` (1), `exports` (1), `jobs` (1), `jobs::leave_gen` (1), `routes` (1), `routes::worker` (1) |
-| 1F Frontend unit | 229 | Vitest, `frontend/src/lib/`: `format.test.ts` (44), `jobProgress.test.ts` (6), `status.test.ts` (2), `jobSettings.test.ts` (15), `rolloutSearch.test.ts` (3), `matchScore.test.ts` (4), `matchTest.test.ts` (8), `moveList.test.ts` (5), `consensus.test.ts` (8), `cgp.test.ts` (16), `api.test.ts` (18), `auth.test.ts` (17), `accountRules.test.ts` (9), `ratingPool.test.ts` (7), `sse.test.ts` (12), `importWatch.test.ts` (10), `poller.test.ts` (7), `contributeDocs.test.ts` (4), `nginxConfig.test.ts` (3), and `charts/`: `ratingDotPlot.test.ts` (19), `labels.test.ts` (2), `residuals.test.ts` (5), `pentanomial.test.ts` (5) |
+| 1F Frontend unit | 300 | Vitest, `frontend/src/lib/`: `format.test.ts` (51), `jobSettings.test.ts` (21), `cgp.test.ts` (21), `api.test.ts` (18), `auth.test.ts` (17), `sse.test.ts` (12), `consensus.test.ts` (12), `jobProgress.test.ts` (11), `playChooser.test.ts` (10), `importWatch.test.ts` (10), `matchTest.test.ts` (9), `accountRules.test.ts` (9), `ratingPool.test.ts` (8), `poller.test.ts` (7), `savedGame.test.ts` (6), `nginxConfig.test.ts` (6), `moveList.test.ts` (6), `roundRobin.test.ts` (5), `movegens.test.ts` (5), `matchScore.test.ts` (4), `contributeDocs.test.ts` (4), `status.test.ts` (3), `rolloutSearch.test.ts` (3), `allocation.test.ts` (3), `components/PlayerSettingsTable.test.ts` (5), and `charts/`: `ratingDotPlot.test.ts` (22), `residuals.test.ts` (5), `pentanomial.test.ts` (5), `labels.test.ts` (2) |
 | 2 Integration | 186 | `backend/tests/`: `leave_gen.rs` (34), `ratings.rs` (33), `scheduler.rs` (19), `jobs.rs` (20), `stats.rs` (19), `input_data.rs` (14), `derived.rs` (9), `leave_generation.rs` (8), `exports.rs` (16), `submissions.rs` (6), `artifacts.rs` (5), `audit.rs` (3) |
 | 3 API | 263 | `backend/tests/`: `worker_api.rs` (52), `admin_api.rs` (59), `auth_routes.rs` (28), `worker_routes.rs` (24), `boundaries.rs` (18), `public_api.rs` (24), `admin_routes.rs` (16), `authz.rs` (7), `account.rs` (10), `auth_api.rs` (5), `finish.rs` (9), `fake_worker.rs` (1), `play_chooser.rs` (10) |
 | 4 Contract | 23 | `routes::worker::contract_fixtures`, over 22 fixtures; MAGPIE checks its half in `test/contribute_test.c` |
@@ -4887,7 +4887,11 @@ CloudWatch metrics when `AWS_S3_ENDPOINT` points at a stand-in object store
   row's key with other contents stops the run with that batch not loaded and
   another job untouched; the same run, after §2.0, finishes what the stopped one
   began; a job loaded in several batches comes back row for row, and again
-  changes nothing; the sequences end past the restored ids. *(Covered:
+  changes nothing; the sequences end past the restored ids; a copy from before
+  a migration has the files production ran, and no others, run on it first, and
+  its rows come back as they made production's; an archive undone from a copy
+  with all the archive counted, and not from one of the job unfinished or in
+  part. *(Covered:
   `scripts/restore-job-check.sh`.)* (Thirty-first audit: §2.2 was a pasted loop
   that loaded each table in one statement, whose foreign-key queue -- 12 bytes
   a row, measured -- would exhaust a `db.t4g.micro` on a large job, and whose

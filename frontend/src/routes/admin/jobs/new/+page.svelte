@@ -144,13 +144,15 @@
   // A job analysing a rack more than once sends its later analyses' moves,
   // which only MAGPIE 0.1.5 and later read: raising the most passes past one
   // raises the job's floor to match, once, when it is older. Keyed on the
-  // most alone, so what the admin types in the floor afterwards stands.
-  function raiseFloorFor(max: number) {
-    if (max > 1 && minMagpieVersion && !versionAtLeast(minMagpieVersion, CANDIDATES_MIN_MAGPIE)) {
-      minMagpieVersion = CANDIDATES_MIN_MAGPIE;
-    }
+  // most alone, so what the admin types in the floor afterwards stands: the
+  // floor is read inside the function, where it is no dependency, and set here,
+  // where the checks that read it are seen to come after.
+  function floorFor(max: number): string {
+    return max > 1 && minMagpieVersion && !versionAtLeast(minMagpieVersion, CANDIDATES_MIN_MAGPIE)
+      ? CANDIDATES_MIN_MAGPIE
+      : minMagpieVersion;
   }
-  $: if (jobType === 'opening_rack' && !selectedStatic) raiseFloorFor(maxResults);
+  $: if (jobType === 'opening_rack' && !selectedStatic) minMagpieVersion = floorFor(maxResults);
   // A job that plays any of MAGPIE 0.2.0's rollout settings -- a player's
   // rollout finish, LAMC or RLAMC, or a static opening -- or 0.3.0's
   // PlayChooser, steering or data tables needs that build: an older one plays
@@ -170,7 +172,7 @@
     raisedFor = needed?.reason ?? null;
     ({ floor: minMagpieVersion, raised } = moveFloor(minMagpieVersion, raised, needed));
     // Which can be below what analysing a rack more than once needs.
-    if (jobType === 'opening_rack' && !selectedStatic) raiseFloorFor(maxResults);
+    if (jobType === 'opening_rack' && !selectedStatic) minMagpieVersion = floorFor(maxResults);
   }
   $: neededProblem =
     needed && /^\d+\.\d+(\.\d+)?$/.test(minMagpieVersion.trim()) && belowNeeded(minMagpieVersion, needed)
@@ -703,7 +705,7 @@
       </label>
       <p class="mt-1 text-xs text-muted-foreground">
         Keeps the position analysed on every turn of every game, with its ranked moves, for
-        signed-in users to search on the job's page. It roughly doubles the rows a job produces,
+        anyone to search on the job's page. It roughly doubles the rows a job produces,
         and a batch is at most {jobType === 'games' ? '1,000 games' : '500 pairs'} while saving.
         A static player ranks its plays on every turn, up to the number it records, which slows
         its games; a simming or PlayChooser player's ranking costs nothing extra.

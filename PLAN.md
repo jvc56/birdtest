@@ -4408,7 +4408,7 @@ MAGPIE's per-player settings, where `N` is 1 or 2:
 | `play_chooser` | `-pc1`/`-pc2`, but on `movegens_per_move` | `{"book": "CSW24"}` or `{"book": null}`: PlayChooser picks every move, playing the opening book where the worker has it. Absent for every other player. Games and pairs only, as are the four below; MAGPIE 0.3.0 |
 | `inference_steer` | `-isteer`, `-isteerracks`, `-isteerrollouts`, `-isteerbag` | `{"enabled": true, "racks", "rollouts", "max_bag"}`: short simulations sharpen an inference. A simmer's, only with `inference_temperatures`; absent is off |
 | `pat` | `-patN` | The PAT weights a player's plays are ranked with, by name. Absent is none |
-| `inference_temperatures` | `-inftempN` | The table an inference weighs racks by, in place of its margin. Absent is none |
+| `inference_temperatures` | `-inftempsN` | The table an inference weighs racks by, in place of its margin. Absent is none |
 | `peg_adjust` | `-pegadjustN` | The table that corrects leave values as the bag runs out. Absent is none |
 
 A player whose `num_plies` is 0 is static: MAGPIE decides whether a player
@@ -6164,8 +6164,8 @@ do not exist.
 | `GET` | `/api/jobs/:id` | Job detail, configuration, and aggregate statistics; for a completed job, how it was completed (`completion`: when, whether an admin forced it, and the server's reason — the match test's verdict (`player1_better`, `player2_better`, `inconclusive`), `reached_target` for a games or pairs job without a test, `last generation built`, or none when an opening-rack job's racks ran out). |
 | `GET` | `/api/jobs/:id/results` | Task records for a job, paginated by cursor (`?cursor=`; see [Pagination](#pagination)). `?worker=` filters to one contributor by username or anonymous pseudonym (`anon_id`), resolved to an identity before the job is read; a name that is nobody's is an empty page. `?rack=` is opening-rack jobs only and switches to a single-rack lookup, in one page: every analysis of the rack numbered, each ranked move with its win percentage (`null` for a static analysis) and its first two plies' statistics (`plies`, `[]` for a static one). The analyses' lists share 32,767 moves (what one analysis can record) between them, each cut to its best `32,767 / analyses`: a rack analysed once is listed whole, and a consensus job's hundred analyses of 32,767 moves are not 3.3 million rows from a public route. |
 | `GET` | `/api/jobs/:id/rack-samples` | Up to `?n=` (10 unless given, at most 50) distinct racks an opening-rack job has analysed, drawn at random, public: what the job page offers as "Analysed racks to try". A job of at most 1,000 analyses is read whole and sampled exactly; a larger one is probed — a rack drawn uniformly from the job's rack space, then the first analysed rack at or after it in `position_analysis_records_job_rack_idx (job_id, rack)`, wrapping — four probes a rack asked for, duplicates dropped, never `ORDER BY random()`. Another job type is a `400`. |
-| `GET` | `/api/jobs/:id/positions` | **Signed in.** A games or game-pairs job's captured positions where the player to move held `?rack=` (required), newest first, at most 20 a page by cursor, each with its CGP, game, turn, rack, previous move and ranked moves (each with its win percentage and at most its first two plies' statistics), and its `inference` (`null` when it has none). The rack may be typed in any case and order, a multi-letter tile bracketed or not; it is spelt as MAGPIE spells one (the job's machine-letter order, blanks last) before the lookup, so a rack with a tile the job's distribution lacks finds nothing. No rack, or another job type, is a `400`. |
-| `GET` | `/api/jobs/:id/positions/random` | **Signed in.** One of a games or game-pairs job's captured positions at random, in the same shape, or `null` before it has any. Drawn through two index probes — a random seed's next task (`tasks_seed_unique_idx`), then a random turn of that task (`position_analysis_records_in_game_idx`) — never `ORDER BY random()` over millions of rows; a task with no positions yet is passed over, and after eight such draws the job's newest position is taken. Another job type is a `400`. |
+| `GET` | `/api/jobs/:id/positions` | Public. A games or game-pairs job's captured positions where the player to move held `?rack=` (required), newest first, at most 20 a page by cursor, each with its CGP, game, turn, rack, previous move and ranked moves (each with its win percentage and at most its first two plies' statistics), and its `inference` (`null` when it has none). The rack may be typed in any case and order, a multi-letter tile bracketed or not; it is spelt as MAGPIE spells one (the job's machine-letter order, blanks last) before the lookup, so a rack with a tile the job's distribution lacks finds nothing. No rack, or another job type, is a `400`. |
+| `GET` | `/api/jobs/:id/positions/random` | Public. One of a games or game-pairs job's captured positions at random, in the same shape, or `null` before it has any. Drawn through two index probes — a random seed's next task (`tasks_seed_unique_idx`), then a random turn of that task (`position_analysis_records_in_game_idx`) — never `ORDER BY random()` over millions of rows; a task with no positions yet is passed over, and after eight such draws the job's newest position is taken. Another job type is a `400`. |
 | `GET` | `/api/jobs/:id/games/random` | Public. A saved game of a games or game-pairs job, or a pair, at random, in the shape of the next route, or `null` before the job has saved any. A random task as `/positions/random` draws one, then one of its games. Another job type is a `400`. |
 | `GET` | `/api/jobs/:id/games/:task_id/:game_index` | Public. Every position saved of one game, for a page to step through without asking again: `{task_id, games: [{game_index, positions}]}`, the positions in turn order and as `/positions` shows one, without `partner`, each with its fifteen best moves and the one played. A pairs job's has both of the pair's games, the lower index first. The first position is not turn 0 when the first move came from an opening book. A game nothing was saved of is a `404`, and another job type a `400`. |
 | `GET` | `/api/jobs/:id/board` | What a position is drawn on, public: the job's layout parsed (`start` as `[row, column]`, `squares` row by row — `normal`, `double_letter` … `quadruple_word`, `brick`) and every letter of its distribution in machine-letter order with its blank's spelling and its score. Read from the bytes the job pins, by the same parsers job creation checks them with. |
@@ -10706,9 +10706,11 @@ says so in its implemented option, rather than being removed.
 **KL-69. What `scripts/restore-job.sh` does not handle.**
 - **Context:** RUNBOOK §2.2's copy-back, a script since the thirty-first audit.
 - **Problem:**
-  - It copies by column position (`SELECT *`, `LIKE`, `INSERT … SELECT *`): a
-    column added in production after the snapshot fails every table, with no
-    documented way out.
+  - It copies by column position (`SELECT *`, `LIKE`, `INSERT … SELECT *`), so
+    the two schemas have to be the same. A snapshot from before a migration is
+    brought up to production's by running the migration files on it (RUNBOOK
+    §2.1 fetches them); one from before 2026-10-13, whose `0001` production no
+    longer has, is not, and one with a migration production lacks is refused.
   - It holds the job's merge lock only while it runs. A leave job stopped
     part-way whose staged rows a merge then folds in reads, on the next run, as
     rows with other contents: it needs §2.0 and a run from the start (the
@@ -10726,12 +10728,13 @@ says so in its implemented option, rather than being removed.
   - The ops shell runs the script as of the last `terraform apply`: one from
     before this audit's second pass cannot restore a deleted job, and the
     RUNBOOK no longer says how to by hand. Apply first.
-- **Options considered:** copy the column list the two schemas share; keep the
+- **Options considered:** copy the column list the two schemas share (a new
+  column then holds its default, not what the migration computed for the rows
+  it found: 0003's runner-up counts, 0005's settings); keep the
   merge lock across runs (a marker the sweep reads); rewrite UUID-shaped text.
-- **Option implemented:** None.
-- **Justification:** A schema change between a snapshot and its restore, a
-  stop and a merge between two runs, and a UUID typed into a reason are each
-  rare, and each fails loudly or harmlessly.
+- **Option implemented:** The migrations run on the snapshot; the rest, none.
+- **Justification:** A stop and a merge between two runs, and a UUID typed into
+  a reason, are each rare, and each fails loudly or harmlessly.
 
 ---
 

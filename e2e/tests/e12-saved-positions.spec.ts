@@ -241,8 +241,10 @@ test("E-12d: a rack search of a pairs job shows the game that holds the rack", a
   const { games } = (await found.json()) as { games: { game_index: number; positions: { rack: string }[] }[] };
   const [first, second] = [...games].sort((x, y) => x.game_index - y.game_index);
   const inFirst = new Set(first.positions.map((p) => p.rack));
-  // Beside a turn of the first game, whose board would otherwise be shown.
-  const rack = second.positions.slice(0, first.positions.length).find((p) => !inFirst.has(p.rack))!.rack;
+  // The search shows the newest turn with the rack: one beside a turn of the
+  // first game, whose board would otherwise be shown.
+  const newest = new Map(second.positions.map((p, turn) => [p.rack, turn]));
+  const [rack] = [...newest].find(([r, turn]) => !inFirst.has(r) && turn < first.positions.length)!;
 
   await page.goto(`/jobs/${pairsJob}`);
   await expect(page.getByTestId('saved-pair')).toBeVisible();

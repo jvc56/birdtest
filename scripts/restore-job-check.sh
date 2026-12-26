@@ -21,10 +21,12 @@
 #   - a deleted job comes back whole: its jobs row (inactive), its config, and
 #     the player configs and input data deleted with it, a PlayChooser
 #     player's data tables among them;
-#   - a job comes back whole from a copy taken before migration 0005, whose
-#     simming player lacks the settings 0005 and 0008 require of one, and is
-#     unarchived from it, though it has no archive tables; and a copy with a
-#     column production lacks is refused;
+#   - a copy from before migration 0003 is migrated first, with the very files
+#     production ran and no other, so a job, its simming player and its rack
+#     standings come back as the migrations made production's, and an archive
+#     is undone from it; one with a migration production lacks is refused;
+#   - an archive is not undone from a copy of the job unfinished, or of part
+#     of it;
 #   - COPYBACK_DUMP_ONLY loads nothing;
 #   - a row production holds under a restored row's key with other contents --
 #     a generation re-seeded because §2.0 was skipped -- stops it, with that
@@ -47,7 +49,8 @@ PROD=restorejob_prod
 SCRATCH=restorejob_scratch
 LATE=restorejob_late
 OLD=restorejob_old
-NEWER=restorejob_newer
+PARTIAL=restorejob_partial
+MIGRATIONS_IN=/tmp/restore-job-migrations
 HERE="$(cd "$(dirname "$0")" && pwd)"
 
 psql_() { ${EXEC} psql -U "${PGUSER_}" -X -q -v ON_ERROR_STOP=1 "$@"; }
@@ -55,10 +58,10 @@ val() { ${EXEC} psql -U "${PGUSER_}" -X -tA -v ON_ERROR_STOP=1 -d "$1" -c "$2"; 
 
 cleanup() {
   local status=$?
-  for db in "$PROD" "$SCRATCH" "$LATE" "$OLD" "$NEWER"; do
+  for db in "$PROD" "$SCRATCH" "$LATE" "$OLD" "$PARTIAL"; do
     psql_ -d postgres -c "DROP DATABASE IF EXISTS $db WITH (FORCE)" >/dev/null 2>&1 || true
   done
-  ${EXEC} rm -rf /tmp/restore-job-check /tmp/restore-job-check.lock /tmp/restore-job-check.log >/dev/null 2>&1 || true
+  ${EXEC} rm -rf $MIGRATIONS_IN /tmp/restore-job-check /tmp/restore-job-check.lock /tmp/restore-job-check.log >/dev/null 2>&1 || true
   if (( status == 0 )); then echo "restore-job check passed"; else echo "restore-job check FAILED" >&2; fi
   exit "$status"
 }
@@ -75,6 +78,7 @@ restore() {
     SCRATCH_URL="postgresql:///$SCRATCH?user=$PGUSER_" \
     DATABASE_URL="postgresql:///$PROD?user=$PGUSER_" \
     PG_RESTORE_LOG=/tmp/restore-job-check.log \
+    MIGRATIONS_DIR=$MIGRATIONS_IN \
     WORK_DIR=/tmp/restore-job-check FREE_DUMP_DIR= BATCH_BYTES=16000 "$@" \
     bash -s -- "$job" < "$HERE/restore-job.sh" 2>&1
 }
@@ -101,11 +105,37 @@ digest() {
   echo "$out"
 }
 
-for db in "$PROD" "$SCRATCH" "$LATE" "$OLD" "$NEWER"; do
+for db in "$PROD" "$SCRATCH" "$LATE" "$OLD" "$PARTIAL"; do
   psql_ -d postgres -c "DROP DATABASE IF EXISTS $db WITH (FORCE)" >/dev/null
 done
 psql_ -d postgres -c "CREATE DATABASE $PROD" >/dev/null
-cat "$HERE"/../backend/migrations/*.sql | psql_ -d "$PROD" >/dev/null
+# The migrations into the container, where the ops shell has them.
+copy_migrations() {
+  ${EXEC} sh -c "rm -rf $MIGRATIONS_IN && mkdir $MIGRATIONS_IN"
+  local file
+  for file in "$HERE"/../backend/migrations/*.sql; do
+    ${EXEC} sh -c "cat > $MIGRATIONS_IN/$(basename "$file")" < "$file"
+  done
+}
+# Runs the migrations before $2 (all of them without) on database $1 and
+# records them as the backend does.
+migrate() {
+  local db=$1 before=${2:-9999} file name
+  { echo "CREATE TABLE _sqlx_migrations (version BIGINT PRIMARY KEY, description TEXT NOT NULL,
+            installed_on TIMESTAMPTZ NOT NULL DEFAULT now(), success BOOLEAN NOT NULL,
+            checksum BYTEA NOT NULL, execution_time BIGINT NOT NULL);"
+    for file in "$HERE"/../backend/migrations/*.sql; do
+      name=$(basename "$file")
+      if [[ "$name" < "$before" ]]; then
+        cat "$file"
+        echo "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time)
+              VALUES ($((10#${name%%_*})), 'check', true, decode('$(sha384sum < "$file" | cut -d' ' -f1)', 'hex'), 1);"
+      fi
+    done
+  } | psql_ -d "$db" >/dev/null
+}
+copy_migrations
+migrate "$PROD"
 
 # Four jobs: a games job with 500 tasks (five batches of a hundred), a leave
 # job in its tail, a third that is never purged, and a fourth, with a player
@@ -279,9 +309,10 @@ DELETE FROM input_data WHERE name = 'CHECK' AND role IN ('klv', 'pat')
 -- The archive, as archive.rs leaves one: its rows, and the job's analyses,
 -- standings and requests freed.
 INSERT INTO job_archives (job_id, state, attempt, results_key, search_key, search_blocks, search_racks,
-                          completed_at)
+                          census, completed_at)
 VALUES ('$ARCHIVED', 'archived', gen_random_uuid(), 'archives/e/results.ndjson.gz',
-        'archives/e/search.ndjson.gz', 1, 30, now());
+        'archives/e/search.ndjson.gz', 1, 30,
+        'tasks=30 claims=30 game_results=0 leave_records=0 positions=30 rack_standings=30 rack_progress=0 staged_results=0 artifacts=0', now());
 INSERT INTO job_archive_blocks (job_id, block, first_rack, byte_offset, byte_length)
 VALUES ('$ARCHIVED', 0, 'E000000', 0, 100);
 DELETE FROM position_analysis_records WHERE job_id = '$ARCHIVED';
@@ -399,12 +430,11 @@ for table in leave_rack_staging position_analysis_records position_analysis_move
     || fail "${table}_id_seq is behind its table"
 done
 
-echo "-- a job comes back from a copy older than the schema, the new columns at their defaults"
+echo "-- a copy older than the schema is migrated first: a deleted job comes back as production had it"
 psql_ -d postgres -c "CREATE DATABASE $OLD" >/dev/null
-for migration in "$HERE"/../backend/migrations/*.sql; do
-  if [[ "$(basename "$migration")" < 0005 ]]; then cat "$migration"; fi
-done | psql_ -d "$OLD" >/dev/null
+migrate "$OLD" 0003
 OLDER=00000000-0000-0000-0000-000000000011
+OLDER_RACKS=00000000-0000-0000-0000-000000000012
 psql_ -d "$OLD" <<SQL
 BEGIN;
 INSERT INTO input_data (id, path, role, name, sha256, bytes, tarball_date, content)
@@ -423,46 +453,83 @@ VALUES ('00000000-0000-0000-0000-000000000026', 'older-simmer', 'best', 'equity'
         '00000000-0000-0000-0000-000000000025', 2, 15, 2, 10, false, false, false, 5,
         1000, 99, false, 0, 50, 'gk16', 'top_two', 5, 1, 0.5, 100);
 INSERT INTO jobs (id, job_type, status, allocation, variant, letterdist_id, layout_id, bingo_bonus, sim_cutoff)
-VALUES ('$OLDER', 'games', 'inactive', 0, 'classic', '00000000-0000-0000-0000-000000000021',
-        '00000000-0000-0000-0000-000000000022', 50, 0.1);
+SELECT j.id::uuid, j.kind::job_type, 'completed', 0, 'classic', '00000000-0000-0000-0000-000000000021',
+       '00000000-0000-0000-0000-000000000022', 50, 0.1
+FROM (VALUES ('$OLDER', 'games'), ('$OLDER_RACKS', 'opening_rack')) j(id, kind);
 INSERT INTO job_game_config (job_id, player1_config_id, player2_config_id, games_per_batch, test_enabled, min_games, max_games)
 VALUES ('$OLDER', '00000000-0000-0000-0000-000000000026', '00000000-0000-0000-0000-000000000026', 10, true, 100, 1000);
 INSERT INTO tasks (job_id, seed, state, accepted_count) SELECT '$OLDER', s, 'completed', 1 FROM generate_series(1, 5) s;
+INSERT INTO anonymous_workers (uuid) VALUES ('00000000-0000-0000-0000-000000000027');
+-- Ids no other job here has: this copy is not one of production, as a real one is.
+SELECT setval('position_analysis_records_id_seq', 1000000), setval('position_analysis_moves_id_seq', 1000000);
+-- One rack analysed three times, two of them for one move, in a job whose
+-- minimum was above the one 0003 set every job's to.
+INSERT INTO job_opening_rack_config (job_id, player_config_id, total_racks, min_results_per_rack, max_results_per_rack)
+VALUES ('$OLDER_RACKS', '00000000-0000-0000-0000-000000000026', 1, 2, 3);
+INSERT INTO tasks (job_id, seed, state, accepted_count) SELECT '$OLDER_RACKS', s, 'completed', 1 FROM generate_series(1, 3) s;
+INSERT INTO task_claims (task_id, job_id, claim_token, state, claimed_by_anon_uuid, completed_at)
+SELECT id, job_id, gen_random_uuid(), 'completed', '00000000-0000-0000-0000-000000000027', now() FROM tasks WHERE job_id = '$OLDER_RACKS';
+INSERT INTO position_analysis_records (task_claim_id, task_id, job_id, rack, num_moves, analysis)
+SELECT c.id, c.task_id, c.job_id, 'AEINRST', 1, 'sim' FROM task_claims c WHERE c.job_id = '$OLDER_RACKS';
+INSERT INTO position_analysis_moves (record_id, rank, move, score, equity)
+SELECT r.id, 1, CASE WHEN t.seed = 3 THEN '8D NASTIER' ELSE '8D RETAINS' END, 66, 66.5
+FROM position_analysis_records r JOIN tasks t ON t.id = r.task_id WHERE r.job_id = '$OLDER_RACKS';
+INSERT INTO opening_rack_progress (job_id, rack, results, top_move, top_count, settled, without_consensus)
+VALUES ('$OLDER_RACKS', 'AEINRST', 3, '8D RETAINS', 2, true, false);
 COMMIT;
 SQL
-want_older=$(digest "$OLD" "$OLDER")
+val "$PROD" "INSERT INTO anonymous_workers (uuid) VALUES ('00000000-0000-0000-0000-000000000027')" >/dev/null
 OLD_URL="postgresql:///$OLD?user=$PGUSER_"
+if out=$(restore "$OLDER" SCRATCH_URL="$OLD_URL" MIGRATIONS_DIR=/nowhere); then fail "restored an older copy as it was: $out"; fi
+[[ "$out" == *"from before migration 3, and /nowhere does not have it"* ]] || fail "not told why: $out"
+${EXEC} sh -c "echo '-- edited' >> $MIGRATIONS_IN/0008_play_chooser.sql"
+if out=$(restore "$OLDER" SCRATCH_URL="$OLD_URL"); then fail "ran a migration production did not: $out"; fi
+[[ "$out" == *"is not the migration production ran"* ]] || fail "not told why: $out"
+[[ "$(val "$OLD" "SELECT max(version) FROM _sqlx_migrations")" == 2 ]] || fail "ran some of the migrations before finding one wrong"
+copy_migrations
 out=$(restore "$OLDER" SCRATCH_URL="$OLD_URL") || fail "the restore from an older copy failed: $(tail -5 <<<"$out")"
-[[ "$out" == *"player_configs.pat_id is newer than the scratch copy"* ]] || fail "not told which columns it lacks: $out"
-[[ "$(digest "$PROD" "$OLDER")" == "$want_older" ]] || fail "the older copy's rows came back different: $out"
+[[ "$out" == *"up to production's schema: 0003_"*"up to production's schema: 0008_"* ]] || fail "not told what it ran: $out"
+[[ "$(digest "$PROD" "$OLDER")" == "$(digest "$OLD" "$OLDER")" ]] || fail "the older copy's rows came back different: $out"
+off='{"enabled": false}'
 [[ "$(val "$PROD" "SELECT count(*) FROM job_game_config c JOIN player_configs p ON p.id = c.player1_config_id
-                    JOIN input_data w ON w.id = p.winpct_id
-                    WHERE c.job_id = '$OLDER' AND p.name = 'older-simmer' AND p.play_chooser IS NULL
-                      AND p.inference_steer = '{\"enabled\": false}' AND p.lamc = '{\"enabled\": false}'
-                      AND p.rlamc = '{\"enabled\": false}' AND NOT p.sim_finish AND p.pat_id IS NULL")" == 1 ]] \
-  || fail "its player did not come back as it was"
+                    WHERE c.job_id = '$OLDER' AND NOT p.sim_finish AND p.lamc = '$off' AND p.rlamc = '$off'
+                      AND p.inference_steer = '$off' AND p.pat_id IS NULL")" == 1 ]] \
+  || fail "its simming player lacks what the migrations gave every simmer"
 out=$(restore "$OLDER" SCRATCH_URL="$OLD_URL") || fail "loading an older copy again failed: $(tail -5 <<<"$out")"
 [[ "$out" == *"tasks: 5 rows, 0 loaded now, 5 already there as dumped"* ]] || fail "loading an older copy again changed something: $out"
+out=$(restore "$OLDER_RACKS" SCRATCH_URL="$OLD_URL") || fail "the older opening-rack job's restore failed: $(tail -5 <<<"$out")"
+older_racks() {
+  val "$PROD" "SELECT c.min_results_per_rack || ' ' || p.top_count || '-' || p.runner_up_count
+               FROM job_opening_rack_config c JOIN opening_rack_progress p USING (job_id) WHERE job_id = '$OLDER_RACKS'"
+}
+[[ "$(older_racks)" == "1 2-1" ]] || fail "its standings are not what 0003 made production's: $(older_racks)"
 
-echo "-- an archived job is unarchived from a copy taken before there were archives"
+echo "-- an archive is undone from a copy older than archives, but not from one of the job unfinished"
+want_racks=$(digest "$OLD" "$OLDER_RACKS")
 psql_ -d "$PROD" <<SQL
-UPDATE jobs SET status = 'completed' WHERE id = '$OLDER';
-INSERT INTO job_archives (job_id, state, attempt, results_key, search_key, search_blocks)
-VALUES ('$OLDER', 'archived', gen_random_uuid(), 'a', 'b', 1);
-DELETE FROM tasks WHERE job_id = '$OLDER';
+UPDATE jobs SET status = 'completed' WHERE id = '$OLDER_RACKS';
+INSERT INTO job_archives (job_id, state, attempt, results_key, search_key, search_blocks, census)
+VALUES ('$OLDER_RACKS', 'archived', gen_random_uuid(), 'a', 'b', 1, 'tasks=3 claims=3 positions=3 rack_standings=1 artifacts=0');
+DELETE FROM position_analysis_records WHERE job_id = '$OLDER_RACKS';
+DELETE FROM opening_rack_progress WHERE job_id = '$OLDER_RACKS';
 SQL
-out=$(restore "$OLDER" UNARCHIVE=1 SCRATCH_URL="$OLD_URL") || fail "the unarchive from an older copy failed: $(tail -5 <<<"$out")"
+psql_ -d postgres -c "CREATE DATABASE $PARTIAL TEMPLATE $OLD" >/dev/null
+psql_ -d "$PARTIAL" -c "UPDATE jobs SET status = 'inactive' WHERE id = '$OLDER_RACKS'" >/dev/null
+PARTIAL_URL="postgresql:///$PARTIAL?user=$PGUSER_"
+if out=$(restore "$OLDER_RACKS" UNARCHIVE=1 SCRATCH_URL="$PARTIAL_URL"); then fail "unarchived from a copy of the job unfinished: $out"; fi
+[[ "$out" == *"is 'inactive' in the scratch copy, not completed"* ]] || fail "not told why: $out"
+psql_ -d "$PARTIAL" -c "UPDATE jobs SET status = 'completed' WHERE id = '$OLDER_RACKS'; DELETE FROM tasks WHERE job_id = '$OLDER_RACKS' AND seed = 3" >/dev/null
+if out=$(restore "$OLDER_RACKS" UNARCHIVE=1 SCRATCH_URL="$PARTIAL_URL"); then fail "unarchived from a copy of part of the job: $out"; fi
+[[ "$out" == *"does not hold all that was archived"* ]] || fail "not told why: $out"
+[[ "$(val "$PROD" "SELECT count(*) FROM job_archives WHERE job_id = '$OLDER_RACKS'")" == 1 ]] || fail "a refused run removed the archive"
+out=$(restore "$OLDER_RACKS" UNARCHIVE=1 SCRATCH_URL="$OLD_URL") || fail "the unarchive from an older copy failed: $(tail -5 <<<"$out")"
 [[ "$out" == *"restored and unarchived"* ]] || fail "unexpected summary: $out"
-[[ "$(digest "$PROD" "$OLDER")" == "$want_older" ]] || fail "the older copy's rows came back different: $out"
-[[ "$(val "$PROD" "SELECT status || ' ' || (SELECT count(*) FROM job_archives WHERE job_id = '$OLDER') FROM jobs WHERE id = '$OLDER'")" == "completed 0" ]] \
-  || fail "the job is not completed, or is still archived"
+[[ "$(digest "$PROD" "$OLDER_RACKS")" == "$want_racks" && "$(older_racks)" == "1 2-1" ]] || fail "its rows came back different: $out"
 
-echo "-- a copy with a column production lacks is refused"
-psql_ -d "$PROD" -c "UPDATE jobs SET status = 'inactive' WHERE id = '$OLDER'" >/dev/null
-psql_ -d postgres -c "CREATE DATABASE $NEWER TEMPLATE $OLD" >/dev/null
-psql_ -d "$NEWER" -c "ALTER TABLE tasks ADD COLUMN gone INT" >/dev/null
-if out=$(restore "$OLDER" SCRATCH_URL="postgresql:///$NEWER?user=$PGUSER_"); then fail "dropped a column's values: $out"; fi
-[[ "$out" == *"has a column production does not, gone"* ]] || fail "not told why: $out"
+echo "-- a copy with a migration production has not run is refused"
+val "$PARTIAL" "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) VALUES (9999, 'x', true, '\x00', 0)" >/dev/null
+if out=$(restore "$OLDER" SCRATCH_URL="$PARTIAL_URL"); then fail "restored from a newer schema: $out"; fi
+[[ "$out" == *"has migration 9999, which production has not run"* ]] || fail "not told why: $out"
 
 echo "-- an archived job comes back only with UNARCHIVE=1, from a copy taken before it was freed"
 if out=$(restore "$ARCHIVED"); then fail "restored an archived job's rows under its archive: $out"; fi
