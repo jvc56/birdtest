@@ -741,6 +741,10 @@ The browser MAGPIE analysis preview at **magpie.birdtest.org** has its own
 It is independent of the backend deployment described below; app source and
 WASM releases live in the MAGPIE repository.
 
+MAGPIEdx's web app at **magpiedx.birdtest.org** has
+[hosting of its own](infra/magpiedx/README.md) too, which MAGPIE's Deploy web
+workflow deploys to.
+
 A first deployment, in order (each step is described below):
 
 1. Tools: Terraform 1.9, the AWS CLI with the Session Manager plugin, `jq`,
