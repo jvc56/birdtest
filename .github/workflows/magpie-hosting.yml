@@ -3,12 +3,14 @@ on:
   pull_request:
     paths:
       - 'infra/magpie/**'
+      - 'infra/magpiedx/**'
       - 'scripts/*magpie*'
       - '.github/workflows/magpie-hosting.yml'
   push:
     branches: [main]
     paths:
       - 'infra/magpie/**'
+      - 'infra/magpiedx/**'
       - 'scripts/*magpie*'
       - '.github/workflows/magpie-hosting.yml'
 permissions:
@@ -30,4 +32,9 @@ jobs:
       - run: terraform -chdir=infra/magpie validate
       - run: terraform -chdir=infra/magpie test
       - run: node scripts/magpie-entry-test.cjs
+      - run: terraform -chdir=infra/magpiedx fmt -check
+      - run: terraform -chdir=infra/magpiedx init -backend=false -input=false
+      - run: terraform -chdir=infra/magpiedx validate
+      - run: terraform -chdir=infra/magpiedx test
+      - run: node scripts/magpiedx-route-test.cjs
       - run: python3 -m unittest discover -s scripts -p test_publish_magpie.py

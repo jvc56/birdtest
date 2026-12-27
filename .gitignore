@@ -38,3 +38,5 @@ __pycache__/
 /infra/backend.tf
 /infra/magpie/backend.tf
 /infra/magpie/*.plan
+/infra/magpiedx/backend.tf
+/infra/magpiedx/*.plan
