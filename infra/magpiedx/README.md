@@ -10,6 +10,12 @@ magpie.birdtest.org.
   `web-v0.1.0-52041928255-1/`. Files that have been live never change.
 - CloudFront serves it at the root of magpiedx.birdtest.org, with the COOP,
   COEP and CORP headers the engine's threads need.
+- Two addresses under `/api/` go to woogles.io instead: the calls that give a
+  game's GCG and its details. Woogles lets no other site's page read its
+  games, so the app asks this site. Woogles gets which game is asked for and,
+  from CloudFront, the visitor's IP address, as if they had asked it
+  themselves, but no cookies. Nothing else is forwarded, and CloudFront keeps
+  none of the answers.
 - A key-value store has one key, `release`: the folder that is live. The
   function in `route.js` reads it on each request, so a deploy goes live, or
   is rolled back, all at once, with no cache to clear. Terraform doesn't manage
@@ -45,7 +51,7 @@ terraform -chdir=infra/magpiedx init
 terraform -chdir=infra/magpiedx plan -out=bootstrap.plan
 ```
 
-The first plan must only add: 18 resources, with nothing changed or destroyed.
+The first plan must only add: 20 resources, with nothing changed or destroyed.
 They include the certificate and the DNS records, since birdtest.org is in
 Route 53. Then apply it, which waits for the certificate and for CloudFront,
 usually several minutes:
@@ -67,6 +73,19 @@ gh variable set WEB_KEY_VALUE_STORE -R jvc56/MAGPIE --body "$(output key_value_s
 If the apply says the GitHub identity provider already exists, something else
 in the account made it (an account has only one): import it rather than making
 a second.
+
+## Change it later
+
+Merging a change here applies nothing. From an up-to-date checkout of main,
+with `backend.tf` in place:
+
+```sh
+terraform -chdir=infra/magpiedx plan -out=change.plan
+terraform -chdir=infra/magpiedx apply change.plan
+```
+
+Read the plan before applying it: nothing should be destroyed. The live
+deploy stays as it is.
 
 ## Afterwards
 

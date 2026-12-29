@@ -50,6 +50,21 @@ run "hosting" {
     error_message = "CloudFront must supply isolation headers itself on every file."
   }
   assert {
+    condition = { for behavior in aws_cloudfront_distribution.site.ordered_cache_behavior : behavior.path_pattern => behavior.target_origin_id } == {
+      "/api/game_service.GameMetadataService/GetGCG"      = "woogles"
+      "/api/game_service.GameMetadataService/GetMetadata" = "woogles"
+    }
+    error_message = "Only the two calls the app makes may be forwarded to Woogles."
+  }
+  assert {
+    condition     = alltrue([for behavior in aws_cloudfront_distribution.site.ordered_cache_behavior : behavior.cache_policy_id == "4135ea2d-6df8-44a3-9df3-4b5a84be39ad"])
+    error_message = "Woogles' answers must not be cached."
+  }
+  assert {
+    condition     = aws_cloudfront_origin_request_policy.woogles.cookies_config[0].cookie_behavior == "none" && aws_cloudfront_origin_request_policy.woogles.query_strings_config[0].query_string_behavior == "none" && tolist(aws_cloudfront_origin_request_policy.woogles.headers_config[0].headers[0].items) == tolist(["Content-Type"])
+    error_message = "No cookies, queries or other headers of the visitor's may be forwarded to Woogles."
+  }
+  assert {
     condition     = jsondecode(aws_iam_role.deploy.assume_role_policy).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] == "repo:jvc56/MAGPIE:environment:web"
     error_message = "Only MAGPIE's deploy job may take the role."
   }

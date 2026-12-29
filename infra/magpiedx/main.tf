@@ -204,6 +204,69 @@ resource "aws_cloudfront_response_headers_policy" "site" {
   }
 }
 
+# Woogles lets no other site's page read its games, so the app asks this site
+# for them, and CloudFront asks Woogles. Only the two calls the app makes are
+# forwarded: a game's GCG, and its details (players, event, day). No other
+# site's page can read the answers from here either: they carry the site's
+# own headers, and none that share them.
+locals {
+  woogles_calls = [
+    "/api/game_service.GameMetadataService/GetGCG",
+    "/api/game_service.GameMetadataService/GetMetadata",
+  ]
+}
+
+# Of the visitor's request, Woogles gets the body, which names the game, and
+# the body's type, without which it refuses the call. No cookies. CloudFront
+# itself adds the visitor's address (X-Forwarded-For), as for any such origin.
+resource "aws_cloudfront_origin_request_policy" "woogles" {
+  name    = "birdtest-magpiedx-woogles"
+  comment = "Only the body and its type go to Woogles"
+  cookies_config {
+    cookie_behavior = "none"
+  }
+  headers_config {
+    header_behavior = "whitelist"
+    headers {
+      items = ["Content-Type"]
+    }
+  }
+  query_strings_config {
+    query_string_behavior = "none"
+  }
+}
+
+# The site's headers, without the cookie Woogles gives every caller.
+resource "aws_cloudfront_response_headers_policy" "woogles" {
+  name = "birdtest-magpiedx-woogles"
+  custom_headers_config {
+    items {
+      header   = "Cache-Control"
+      value    = "no-store"
+      override = true
+    }
+    items {
+      header   = "Cross-Origin-Resource-Policy"
+      value    = "same-origin"
+      override = true
+    }
+  }
+  remove_headers_config {
+    items {
+      header = "Set-Cookie"
+    }
+  }
+  security_headers_config {
+    content_type_options {
+      override = true
+    }
+    strict_transport_security {
+      access_control_max_age_sec = 31536000
+      override                   = true
+    }
+  }
+}
+
 resource "aws_cloudfront_distribution" "site" {
   enabled         = true
   is_ipv6_enabled = true
@@ -215,6 +278,33 @@ resource "aws_cloudfront_distribution" "site" {
     origin_id                = "site"
     domain_name              = aws_s3_bucket.site.bucket_regional_domain_name
     origin_access_control_id = aws_cloudfront_origin_access_control.site.id
+  }
+  origin {
+    origin_id   = "woogles"
+    domain_name = "woogles.io"
+    custom_origin_config {
+      http_port              = 80
+      https_port             = 443
+      origin_protocol_policy = "https-only"
+      origin_ssl_protocols   = ["TLSv1.2"]
+    }
+  }
+  dynamic "ordered_cache_behavior" {
+    for_each = local.woogles_calls
+    content {
+      path_pattern           = ordered_cache_behavior.value
+      target_origin_id       = "woogles"
+      viewer_protocol_policy = "https-only"
+      # The calls are POSTs, which CloudFront allows only along with the rest;
+      # Woogles refuses the others.
+      allowed_methods = ["GET", "HEAD", "OPTIONS", "PUT", "POST", "PATCH", "DELETE"]
+      cached_methods  = ["GET", "HEAD"]
+      compress        = true
+      # AWS managed CachingDisabled: CloudFront keeps no POST's answer.
+      cache_policy_id            = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad"
+      origin_request_policy_id   = aws_cloudfront_origin_request_policy.woogles.id
+      response_headers_policy_id = aws_cloudfront_response_headers_policy.woogles.id
+    }
   }
   default_cache_behavior {
     target_origin_id       = "site"
